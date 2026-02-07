@@ -107,7 +107,7 @@ The repository is organized by system component (aligned with Jira epics):
 ## Team Communication
 
 - **Jira**: Track tasks and epics
-- **GitHub**: Code reviews, PRs, issues
+- **Azure DevOps**: Code reviews, PRs
 - **Workflow docs**: Component-specific guidance
 - **CLAUDE.md**: Shared project context (use "Add context" command to update)
 - **Claude Code**: See `docs/claude_code_cheatsheet.md` for efficient interaction tips
