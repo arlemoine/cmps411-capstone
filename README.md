@@ -1,124 +1,100 @@
-# CMPS411 - AI-Powered Healthcare Information System
+# CMPS411 - Healthcare AI System
 
-## Project Overview
+AI-powered healthcare information system combining document retrieval (RAG) and structured data queries (MCP).
 
-This capstone project builds an AI-powered healthcare system that combines:
-- **RAG (Retrieval-Augmented Generation)**: Clinical document retrieval via AWS Bedrock Knowledge Base
-- **MCP (Model Context Protocol)**: Structured patient data queries via safe, scoped tools
+## What This System Does
+
+- **RAG (Retrieval-Augmented Generation)**: Query clinical documents via AWS Bedrock Knowledge Base
+- **MCP (Model Context Protocol)**: Query patient data via safe, scoped database tools
 - **Chat Interface**: User-facing UI for healthcare professionals
 
-**Tech Stack**: React + TypeScript (UI), Python (backend), PostgreSQL (patient data), AWS Bedrock (AI), ECS/Fargate (deployment)
+**Tech Stack:** React + TypeScript (UI), Python (backend), AWS Bedrock (AI), PostgreSQL (RDS), Docker, ECS/Fargate
 
 ## Getting Started
 
-### For Team Members
+**First time setup:**
+1. Read [SETUP.md](docs/SETUP.md) to get the project running locally
+2. Review your component's documentation in [docs/components/](docs/components/)
+3. Check [Claude Code guide](docs/tools/claude_code.md) for efficient AI assistance
 
-1. **Read project context**: Start with `CLAUDE.md` for architectural overview
-2. **Find your component**: Check `docs/workflows/` for your epic-specific workflow guide
-3. **Set up local environment**: Coordinate with Infra lead for Docker setup
-4. **Start developing**: Follow your workflow guide for development process
-
-### Quick Links by Role
-
-| Your Epic | Start Here | Technology |
-|-----------|-----------|------------|
-| Frontend Chat Interface | [workflow_chat_ui.md](docs/workflows/workflow_chat_ui.md) | React + TypeScript |
-| LLM Orchestrator | [workflow_llm_orchestrator.md](docs/workflows/workflow_llm_orchestrator.md) | Python + FastAPI |
-| MCP Server & Database | [workflow_mcp_server.md](docs/workflows/workflow_mcp_server.md) | Python + PostgreSQL |
-| RAG / Knowledge Base | [workflow_rag_pipeline.md](docs/workflows/workflow_rag_pipeline.md) | AWS + Lambda |
-| AWS Infrastructure | `docs/playbooks/playbook_planning.md` | Terraform + Docker |
-
-## Documentation Structure
-
-```
-docs/
-├── claude_code_cheatsheet.md  # How to interact with Claude Code efficiently
-├── reorganization_summary.md  # Recent repo structure changes
-├── workflows/          # Per-component development guides (START HERE)
-│   ├── README.md
-│   ├── workflow_chat_ui.md
-│   ├── workflow_llm_orchestrator.md
-│   ├── workflow_mcp_server.md
-│   └── workflow_rag_pipeline.md
-├── playbooks/          # Project planning and team coordination
-│   ├── playbook_planning.md       # Phases and roles
-│   ├── playbook_milestones.md     # Development milestones
-│   └── playbook_workflow.md       # Team workflow
-├── guides/             # Technical concept explanations
-│   ├── guide_tech_stack_concepts.md  # AWS Bedrock, RAG, MCP, ECS
-│   └── guide_docker.md               # Docker workflow
-└── spec.md             # Project specification
-```
+**Quick links:**
+- [Setup Guide](docs/SETUP.md) - Clone, install, and run
+- [Component Docs](docs/components/) - Detailed docs per component
+- [Docker Reference](docs/tools/docker.md) - Docker commands and workflow
+- [Architecture Concepts](docs/extra/tech_stack_concepts.md) - RAG, MCP, embeddings, etc.
 
 ## Repository Structure
 
-The repository is organized by system component (aligned with Jira epics):
-
 ```
 .
-├── chat-ui/              # Frontend (Epic 1)
-├── llm-orchestrator/     # Query routing and Bedrock integration (Epic 3)
-├── mcp-server/           # Database query tools (Epic 4)
-├── rag-pipeline/         # Document ingestion (Epic 6)
-├── infra/                # Docker, Terraform, CI/CD (Epic 2)
-├── docs/                 # Documentation
+├── chat-ui/              # React + TypeScript frontend
+├── llm-orchestrator/     # Query routing and Bedrock API integration
+├── mcp-server/           # Database query tools (MCP protocol)
+├── rag-pipeline/         # Document ingestion to Bedrock KB
+├── infra/                # Docker, Terraform, CI/CD
+├── docs/
+│   ├── SETUP.md                # Getting started guide
+│   ├── components/             # Per-component documentation
+│   │   ├── chat_ui.md
+│   │   ├── llm_orchestrator.md
+│   │   ├── mcp_server.md
+│   │   ├── rag_pipeline.md
+│   │   └── infra.md
+│   ├── tools/                  # Tool references
+│   │   ├── docker.md
+│   │   └── claude_code.md
+│   └── extra/                  # Supplemental docs
+│       └── tech_stack_concepts.md
 ├── CLAUDE.md             # AI assistant context
 └── README.md             # This file
 ```
 
+## Team Roles
+
+| Role | Responsibilities | Lead |
+|------|------------------|------|
+| Infra | Docker, AWS, CI/CD, environment setup | Adriean |
+| Frontend | React chat UI | Paul |
+| Orchestrator | LLM routing and Bedrock integration | Adam |
+| MCP | Database tools and MCP server | Sebastian |
+| RAG | Document ingestion and retrieval tuning | Hunter |
+
 ## Development Workflow
 
-### Local Development
-1. **Docker-based**: All components run in containers locally
-2. **Code mounting**: Your code is mounted into containers (hot reload)
-3. **Environment variables**: Configuration via `.env` files
-4. **Infra-managed**: Docker setup handled by Infra lead
+1. **Local Development**: Docker-based, code hot-reloads automatically
+2. **Commit**: Push to `main` branch
+3. **Deployment**: CI/CD automatically deploys to AWS ECS
 
-### Deployment
-1. **Push to GitHub**: Commit and push to `main` branch
-2. **CI/CD runs**: GitHub Actions builds and tests
-3. **Deploy to AWS**: Automatic deployment to ECS
-4. **No manual steps**: Deployment is fully automated
+See [SETUP.md](docs/SETUP.md) for details.
 
 ## Key Principles
 
 - **Component isolation**: Each component can be developed independently
-- **Environment-driven config**: Never hardcode URLs, connection strings, or credentials
-- **Infra-managed deployment**: Team members focus on code, not infrastructure
-- **Documentation-first**: Update workflow docs as patterns emerge
+- **Environment-driven config**: Never hardcode URLs, credentials, or connection strings
+- **Infra-managed deployment**: Focus on code, not infrastructure
+- **Documentation-first**: Update docs as patterns emerge
 
-## Project Epics (Jira)
+## Jira Epics
 
-1. **Frontend Chat Interface** - User interface
-2. **AWS Infrastructure and Deployment** - ECS, networking, CI/CD
-3. **LLM Orchestrator** - Query routing and Bedrock API integration
-4. **MCP Server and Database Setup** - Patient data query tools
-5. **DSS Team / External Dependencies** - External coordination
-6. **RAG / Knowledge Base Setup** - Document ingestion pipeline
-
-## Essential Reading
-
-- **CLAUDE.md**: Complete architectural context (AI assistant reference)
-- **docs/claude_code_cheatsheet.md**: Quick guide to interacting with Claude Code
-- **docs/workflows/**: Your component's development workflow
-- **docs/guides/guide_tech_stack_concepts.md**: Technical concepts (AWS Bedrock, RAG, MCP)
-- **docs/playbooks/playbook_planning.md**: Project phases and team roles
-
-## Team Communication
-
-- **Jira**: Track tasks and epics
-- **Azure DevOps**: Code reviews, PRs
-- **Workflow docs**: Component-specific guidance
-- **CLAUDE.md**: Shared project context (use "Add context" command to update)
-- **Claude Code**: See `docs/claude_code_cheatsheet.md` for efficient interaction tips
+1. Frontend Chat Interface
+2. AWS Infrastructure and Deployment
+3. LLM Orchestrator
+4. MCP Server and Database Setup
+5. DSS Team / External Dependencies
+6. RAG / Knowledge Base Setup
 
 ## Questions?
 
-- **Architecture/Infrastructure**: Contact Infra lead (see `CLAUDE.md`)
-- **Component workflow**: Check `docs/workflows/` for your epic
-- **Technical concepts**: Read `docs/guides/guide_tech_stack_concepts.md`
-- **Project planning**: Check `docs/playbooks/`
+- **Setup issues**: See [SETUP.md](docs/SETUP.md)
+- **Component questions**: Check [docs/components/](docs/components/)
+- **Docker help**: See [Docker Reference](docs/tools/docker.md)
+- **Architecture concepts**: See [Tech Stack Guide](docs/extra/tech_stack_concepts.md)
+- **Infrastructure/AWS**: Contact Infra lead
 
----
+## Using Claude Code
 
-**Note**: This is a component-based architecture, not a traditional monolithic frontend/backend split. Each epic maps to a distinct system component.
+This project is optimized for use with Claude Code. See [docs/tools/claude_code.md](docs/tools/claude_code.md) for efficient interaction tips.
+
+**Special commands:**
+- `Add context: <info>` - Updates CLAUDE.md for future sessions
+- `reobtain context` - Refreshes Claude's understanding of the project

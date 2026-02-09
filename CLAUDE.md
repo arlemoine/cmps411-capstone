@@ -39,7 +39,8 @@ The system allows healthcare professionals to ask questions that are answered us
 ### Key Architecture Decisions
 
 - **Vector Storage**: AWS Bedrock Knowledge Base (not Milvus) - fully managed, integrated with Bedrock
-- **Patient Data Storage**: SQL database (local PostgreSQL container for dev, RDS for production)
+- **Patient Data Storage**: MCP Server connects directly to AWS RDS database (PostgreSQL)
+- **No local SQL database**: For now, MCP connects to AWS RDS directly (local database setup postponed)
 - **No separate vector database needed**: Bedrock KB handles all embedding storage and retrieval
 
 ### Key Concepts
@@ -53,50 +54,24 @@ The system allows healthcare professionals to ask questions that are answered us
 
 The project uses Docker for local development with containerized services:
 - MCP Server (Python)
-- Chat UI (Nginx/React)
-- SQL Database (PostgreSQL)
+- LLM Orchestrator (Python)
+- Chat UI (React/Nginx)
 
 All services communicate via Docker bridge network. Infrastructure setup is managed by the Infra lead.
 
-## Docker Commands
+## Docker and Dependencies
 
-### Starting Services
+See `docs/tools/docker.md` for complete Docker reference.
 
-From the `docker/` directory:
-```bash
-docker compose up -d
-```
+**Key commands:**
+- Start: `docker compose up -d` (from infra/docker/)
+- Stop: `docker compose down`
+- Logs: `docker compose logs -f <service>`
 
-Or use Docker Desktop GUI.
-
-### Stopping Services
-
-```bash
-docker compose down
-```
-
-### Checking Running Containers
-
-```bash
-docker container ps
-```
-
-### Testing Dependencies Inside Container
-
-```bash
-docker container exec -it capstone-backend bash
-pip install new_library_name
-exit
-```
-
-**IMPORTANT**: Changes inside containers are temporary. Do not commit from inside containers.
-
-### Dependency Management
-
-- Python dependencies are managed in each component's `requirements.txt`
-- Only Adriean Lemoine should update requirements files and rebuild containers
-- Log dependency needs instead of modifying files directly
-- Use environment variables for configuration (connection strings, API keys, etc.)
+**Dependency management:**
+- Log dependency needs in Jira (Epic 2)
+- Infra lead updates requirements and rebuilds containers
+- Never commit changes made inside containers
 
 ## Project Structure
 
@@ -105,40 +80,33 @@ The repository is organized by system component (aligned with Jira epics):
 ```
 .
 ├── chat-ui/              # Frontend Chat Interface (Epic 1)
-│   ├── Dockerfile
-│   ├── src/
-│   └── (React/Vue application code)
 ├── llm-orchestrator/     # LLM Orchestrator (Epic 3)
-│   ├── Dockerfile
-│   ├── src/
-│   └── (Query routing, Bedrock API integration)
 ├── mcp-server/           # MCP Server and Database Setup (Epic 4)
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── main.py
-│   └── tools/            # MCP tool implementations
 ├── rag-pipeline/         # RAG / Knowledge Base Setup (Epic 6)
-│   ├── lambda/           # Lambda function code
-│   └── scripts/          # Ingestion utilities
 ├── infra/                # AWS Infrastructure and Deployment (Epic 2)
 │   ├── docker/
 │   │   └── docker-compose.yml  # Local development environment
-│   ├── terraform/        # Infrastructure as Code
+│   ├── terraform/        # Infrastructure as Code (planned)
 │   └── github/
-│       └── workflows/    # CI/CD pipelines
+│       └── workflows/    # CI/CD pipelines (planned)
 ├── docs/                 # Documentation
-│   ├── workflows/        # Per-component workflow guides
-│   │   ├── workflow_chat_ui.md
-│   │   ├── workflow_llm_orchestrator.md
-│   │   ├── workflow_mcp_server.md
-│   │   └── workflow_rag_pipeline.md
-│   ├── guides/           # Technical concept guides
-│   └── playbooks/        # Project planning and phases
+│   ├── SETUP.md                 # Getting started guide
+│   ├── components/              # Per-component documentation
+│   │   ├── chat_ui.md
+│   │   ├── llm_orchestrator.md
+│   │   ├── mcp_server.md
+│   │   ├── rag_pipeline.md
+│   │   └── infra.md
+│   ├── tools/                   # Tool references
+│   │   ├── docker.md
+│   │   └── claude_code.md
+│   └── extra/                   # Supplemental documentation
+│       └── tech_stack_concepts.md
 ├── CLAUDE.md             # AI assistant context
 └── README.md
 ```
 
-**Note**: This structure separates concerns by component rather than traditional frontend/backend split.
+**Note**: Component folders contain only code. Documentation is centralized in `docs/`.
 
 ## Development Phases
 
@@ -215,29 +183,28 @@ Each tool:
 
 ## Key Documentation
 
-**Quick Reference:**
-- `docs/claude_code_cheatsheet.md`: How to interact with Claude Code efficiently
+**Getting Started:**
+- `docs/SETUP.md`: Complete setup guide for local development
 
-**Technical Guides:**
-- `docs/guides/guide_tech_stack_concepts.md`: AWS Bedrock, RAG, vector embeddings, MCP, ECS/Fargate
-- `docs/guides/guide_docker.md`: Docker workflow and container management
+**Component Documentation:**
+- `docs/components/chat_ui.md`: React frontend development
+- `docs/components/llm_orchestrator.md`: Query routing and Bedrock integration
+- `docs/components/mcp_server.md`: MCP tool implementation
+- `docs/components/rag_pipeline.md`: Document ingestion workflow
+- `docs/components/infra.md`: Infrastructure and deployment
 
-**Project Planning:**
-- `docs/playbooks/playbook_planning.md`: Detailed phase breakdown with role assignments
-- `docs/playbooks/playbook_milestones.md`: Why each milestone comes in this order
-- `docs/playbooks/playbook_workflow.md`: Team workflow and collaboration
+**Tool References:**
+- `docs/tools/docker.md`: Docker commands and workflow
+- `docs/tools/claude_code.md`: How to interact with Claude Code efficiently
 
-**Component Workflows (Per-Epic):**
-- `docs/workflows/workflow_chat_ui.md`: Frontend development workflow
-- `docs/workflows/workflow_llm_orchestrator.md`: LLM routing logic workflow
-- `docs/workflows/workflow_mcp_server.md`: MCP tool development workflow
-- `docs/workflows/workflow_rag_pipeline.md`: RAG ingestion workflow
+**Supplemental:**
+- `docs/extra/tech_stack_concepts.md`: AWS Bedrock, RAG, MCP, vector embeddings explained
 
 ## Important Notes
 
 - This is an early-stage project with skeleton infrastructure
-- Component directories will be created as development progresses
 - Focus is on AWS serverless architecture (Fargate, Lambda, Bedrock)
-- All team members should read `docs/guides/guide_tech_stack_concepts.md` to align on terminology
-- Each component has its own workflow documentation in `docs/workflows/`
+- Component documentation is in `docs/components/` - one file per component with General, Setup, Development, and Q&A sections
 - Infrastructure setup (Docker, AWS resources) is managed by the Infra lead
+- MCP Server connects directly to AWS RDS (no local SQL database for now)
+- All documentation follows instruction-first, minimal-wordiness approach
