@@ -2,7 +2,7 @@
 
 ## General
 
-The MCP Server provides safe, scoped database query tools for the LLM. It connects directly to the AWS RDS database and exposes pre-defined functions (MCP tools) that the LLM Orchestrator can call.
+The MCP Server provides safe, scoped database query tools for the LLM. It connects to a PostgreSQL database (local container for dev, RDS for production) and exposes pre-defined functions (MCP tools) that the LLM Orchestrator can call.
 
 **Key responsibilities:**
 - Host MCP tools for querying patient data
@@ -11,7 +11,7 @@ The MCP Server provides safe, scoped database query tools for the LLM. It connec
 - Enforce read-only access (no destructive operations)
 - Log all PHI access for HIPAA compliance
 
-**Tech stack:** Python, FastAPI, Fast-MCP SDK, SQLAlchemy, boto3, PostgreSQL (AWS RDS)
+**Tech stack:** Python, FastAPI, Fast-MCP SDK, SQLAlchemy, boto3, PostgreSQL
 
 ## Setup
 
@@ -25,17 +25,17 @@ The MCP Server provides safe, scoped database query tools for the LLM. It connec
    cp .env.example .env
    ```
 
-3. **Configure AWS credentials**
-   Contact Infra lead for:
-   - `AWS_REGION`
-   - `DATABASE_SECRET_NAME` (points to RDS credentials in Secrets Manager)
-
-4. **Start via Docker** (from infra/docker/)
+   For local development:
    ```bash
-   docker compose up mcp-server
+   DATABASE_URL=postgresql://dev:devpass@database:5432/healthcare
    ```
 
-5. **Verify server is running**
+3. **Start via Docker** (from infra/docker/)
+   ```bash
+   docker compose up mcp-server database
+   ```
+
+4. **Verify server is running**
    ```bash
    curl http://localhost:8000/health
    ```
@@ -173,9 +173,10 @@ A: Add to requirements.txt and notify Infra lead. They will rebuild the containe
 
 **Q: Database connection fails - what do I check?**
 A:
-1. Verify AWS_REGION and DATABASE_SECRET_NAME in .env
-2. Check AWS credentials are configured
-3. Contact Infra lead to verify RDS access
+1. Verify DATABASE_URL in .env matches database container settings
+2. Check database container is running: `docker compose ps database`
+3. Check database logs: `docker compose logs database`
+4. Try restarting both services: `docker compose restart database mcp-server`
 
 **Q: How do I test a tool without the full system?**
 A: Use curl or Postman to call endpoints directly:

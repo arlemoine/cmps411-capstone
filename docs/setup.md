@@ -33,6 +33,53 @@ Complete guide to setting up the healthcare AI system on your local machine.
    - MCP Server: http://localhost:8000
    - LLM Orchestrator: http://localhost:8080
 
+## Verifying Services
+
+After starting services, verify everything is healthy:
+
+**1. Check all containers are running:**
+```bash
+docker compose ps
+# All services should show "Up"
+```
+
+**2. Check service health endpoints:**
+```bash
+# MCP Server
+curl http://localhost:8000/health
+
+# LLM Orchestrator
+curl http://localhost:8080/health
+
+# Chat UI (open in browser or curl)
+curl http://localhost:3000
+```
+
+**3. Check logs for errors:**
+```bash
+# View all logs
+docker compose logs
+
+# View specific service logs
+docker compose logs mcp-server
+docker compose logs llm-orchestrator
+docker compose logs chat-ui
+```
+
+**4. Verify database connection:**
+```bash
+# Check MCP server can connect to database
+docker compose logs mcp-server | grep -i database
+# Should see successful connection message, no errors
+```
+
+**Everything works checklist:**
+- [ ] All containers show "Up" status
+- [ ] Health endpoints return successful responses
+- [ ] No error messages in logs
+- [ ] Chat UI loads in browser
+- [ ] Database connection successful
+
 ## Architecture Overview
 
 The system has four main components:
@@ -40,12 +87,13 @@ The system has four main components:
 ```
 User → Chat UI → LLM Orchestrator → RAG (Bedrock KB)
                         ↓
-                   MCP Server → AWS RDS Database
+                   MCP Server → Database (PostgreSQL)
 ```
 
 - **Chat UI**: React frontend for user queries
 - **LLM Orchestrator**: Routes queries to RAG or MCP, calls AWS Bedrock
 - **MCP Server**: Safe database query tools
+- **Database**: PostgreSQL (local container for dev, RDS for production)
 - **RAG Pipeline**: Document ingestion to AWS Bedrock Knowledge Base
 
 All components run in Docker containers locally and deploy to AWS ECS in production.
@@ -56,12 +104,12 @@ Create `.env` files in each component directory (do not commit these):
 
 ### MCP Server (.env)
 ```bash
-# AWS Database (provided by Infra lead)
+# Local development - connects to database container
+DATABASE_URL=postgresql://dev:devpass@database:5432/healthcare
+
+# Production - uses AWS Secrets Manager (configured by Infra)
 AWS_REGION=us-east-1
 DATABASE_SECRET_NAME=healthcare/rds/credentials
-
-# Local development (optional)
-DATABASE_URL=postgresql://user:pass@host:5432/dbname
 ```
 
 ### LLM Orchestrator (.env)

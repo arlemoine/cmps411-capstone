@@ -13,12 +13,12 @@ AI-powered healthcare information system combining document retrieval (RAG) and 
 ## Getting Started
 
 **First time setup:**
-1. Read [SETUP.md](docs/SETUP.md) to get the project running locally
+1. Read [setup.md](docs/setup.md) to get the project running locally
 2. Review your component's documentation in [docs/components/](docs/components/)
 3. Check [Claude Code guide](docs/tools/claude_code.md) for efficient AI assistance
 
 **Quick links:**
-- [Setup Guide](docs/SETUP.md) - Clone, install, and run
+- [Setup Guide](docs/setup.md) - Clone, install, and run
 - [Component Docs](docs/components/) - Detailed docs per component
 - [Docker Reference](docs/tools/docker.md) - Docker commands and workflow
 - [Architecture Concepts](docs/extra/tech_stack_concepts.md) - RAG, MCP, embeddings, etc.
@@ -33,7 +33,7 @@ AI-powered healthcare information system combining document retrieval (RAG) and 
 ├── rag-pipeline/         # Document ingestion to Bedrock KB
 ├── infra/                # Docker, Terraform, CI/CD
 ├── docs/
-│   ├── SETUP.md                # Getting started guide
+│   ├── setup.md                # Getting started guide
 │   ├── components/             # Per-component documentation
 │   │   ├── chat_ui.md
 │   │   ├── llm_orchestrator.md
@@ -65,7 +65,7 @@ AI-powered healthcare information system combining document retrieval (RAG) and 
 2. **Commit**: Push to `main` branch
 3. **Deployment**: CI/CD automatically deploys to AWS ECS
 
-See [SETUP.md](docs/SETUP.md) for details.
+See [setup.md](docs/setup.md) for details.
 
 ## Key Principles
 
@@ -85,7 +85,7 @@ See [SETUP.md](docs/SETUP.md) for details.
 
 ## Questions?
 
-- **Setup issues**: See [SETUP.md](docs/SETUP.md)
+- **Setup issues**: See [setup.md](docs/setup.md)
 - **Component questions**: Check [docs/components/](docs/components/)
 - **Docker help**: See [Docker Reference](docs/tools/docker.md)
 - **Architecture concepts**: See [Tech Stack Guide](docs/extra/tech_stack_concepts.md)

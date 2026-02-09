@@ -39,8 +39,7 @@ The system allows healthcare professionals to ask questions that are answered us
 ### Key Architecture Decisions
 
 - **Vector Storage**: AWS Bedrock Knowledge Base (not Milvus) - fully managed, integrated with Bedrock
-- **Patient Data Storage**: MCP Server connects directly to AWS RDS database (PostgreSQL)
-- **No local SQL database**: For now, MCP connects to AWS RDS directly (local database setup postponed)
+- **Patient Data Storage**: PostgreSQL database (local container for dev, RDS for production)
 - **No separate vector database needed**: Bedrock KB handles all embedding storage and retrieval
 
 ### Key Concepts
@@ -56,6 +55,7 @@ The project uses Docker for local development with containerized services:
 - MCP Server (Python)
 - LLM Orchestrator (Python)
 - Chat UI (React/Nginx)
+- Database (PostgreSQL)
 
 All services communicate via Docker bridge network. Infrastructure setup is managed by the Infra lead.
 
@@ -90,7 +90,7 @@ The repository is organized by system component (aligned with Jira epics):
 │   └── github/
 │       └── workflows/    # CI/CD pipelines (planned)
 ├── docs/                 # Documentation
-│   ├── SETUP.md                 # Getting started guide
+│   ├── setup.md                 # Getting started guide
 │   ├── components/              # Per-component documentation
 │   │   ├── chat_ui.md
 │   │   ├── llm_orchestrator.md
@@ -184,7 +184,7 @@ Each tool:
 ## Key Documentation
 
 **Getting Started:**
-- `docs/SETUP.md`: Complete setup guide for local development
+- `docs/setup.md`: Complete setup guide for local development
 
 **Component Documentation:**
 - `docs/components/chat_ui.md`: React frontend development
@@ -206,5 +206,4 @@ Each tool:
 - Focus is on AWS serverless architecture (Fargate, Lambda, Bedrock)
 - Component documentation is in `docs/components/` - one file per component with General, Setup, Development, and Q&A sections
 - Infrastructure setup (Docker, AWS resources) is managed by the Infra lead
-- MCP Server connects directly to AWS RDS (no local SQL database for now)
 - All documentation follows instruction-first, minimal-wordiness approach

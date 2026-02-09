@@ -18,7 +18,7 @@ Infrastructure manages Docker, AWS resources, and CI/CD pipelines. This componen
 
 ## Setup
 
-Team members should follow SETUP.md. This document is for Infra lead reference.
+Team members should follow setup.md. This document is for Infra lead reference.
 
 ### Local Development Environment
 
@@ -159,7 +159,7 @@ A: `docker compose logs -f <service-name>`
 A: Yes, for services that call AWS APIs (MCP server, LLM orchestrator). Infra lead provides access.
 
 **Q: What if I need a new environment variable?**
-A: Log request in Jira. Infra lead will add to docker-compose.yml and document in SETUP.md.
+A: Log request in Jira. Infra lead will add to docker-compose.yml and document in setup.md.
 
 **Q: How does deployment work?**
 A: Push to `main` → CI/CD builds → Deploys to ECS. Fully automated (once set up).
