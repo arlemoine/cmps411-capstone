@@ -1,3 +1,7 @@
+:root {
+  color-scheme: light dark;
+}
+
 .app {
   display: flex;
   flex-direction: column;
@@ -30,7 +34,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #f5f5f5;
+  background: light-dark(#f5f5f5, #323232);
 }
 
 .messages {
@@ -50,7 +54,7 @@
 }
 
 .empty-state code {
-  background: #e0e0e0;
+  background: light-dark(#e0e0e0, #434343);
   padding: 0.2rem 0.5rem;
   border-radius: 4px;
   font-family: 'Courier New', monospace;
@@ -71,7 +75,7 @@
 }
 
 .message.ai {
-  background: white;
+  background: light-dark(white, #afafaf);
   color: #333;
   align-self: flex-start;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
@@ -81,7 +85,7 @@
   display: flex;
   gap: 0.5rem;
   padding: 1rem;
-  background: white;
+  background: light-dark(white, black);
   border-top: 1px solid #ddd;
 }
 
@@ -99,7 +103,37 @@
   border-color: #667eea;
 }
 
-.input-area button {
+input#file {
+  display:none
+}
+
+.input-area label#upload {
+  padding: 0.75rem;
+}
+
+.input-area upload {
+  padding: 0.75rem 1.5rem;
+  background: #7a7a7a;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background 0.2s;
+  fill: white; 
+}
+
+.input-area upload:hover {
+  background: #505050;
+  fill: rgb(197, 197, 197);
+  cursor: pointer;
+}
+
+.input-area upload:active {
+  transform: scale(0.98);
+}
+
+.input-area send {
   padding: 0.75rem 1.5rem;
   background: #667eea;
   color: white;
@@ -108,12 +142,14 @@
   font-size: 1rem;
   cursor: pointer;
   transition: background 0.2s;
+  fill: white; 
 }
 
-.input-area button:hover {
+.input-area send:hover {
   background: #5568d3;
+  fill: rgb(197, 197, 197)
 }
 
-.input-area button:active {
+.input-area send:active {
   transform: scale(0.98);
 }
