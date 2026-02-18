@@ -2,7 +2,7 @@
 fastapi==0.109.0
 uvicorn[standard]==0.31.1
 pydantic==2.11.0
-pydantic-settings==2.5.2
+pydantic-settings==2.6.1
 
 # MCP Protocol
 mcp==1.26.0
