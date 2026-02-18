@@ -254,7 +254,9 @@ components:
       description: |
         API key for authentication. Include this header in all requests to protected endpoints.
 
-        **Development mode:** If no API_KEY environment variable is set, the server runs in development mode and allows unauthenticated requests.
+        **Configuration:** Set the `API_KEY` environment variable on the server. The server will refuse to start if `API_KEY` is not set and `DEV_MODE` is not `true`.
+
+        **Development mode:** Set `DEV_MODE=true` to explicitly bypass authentication in local development. The server will log a warning on startup when this flag is active. Never set `DEV_MODE=true` in staging or production.
 
         **Generate a key:** `openssl rand -hex 32`
 

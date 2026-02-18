@@ -44,7 +44,9 @@ All API endpoints require authentication via API key, except for the health chec
 - `401 Unauthorized` - Missing or invalid API key
 
 **Development mode:**
-If no `API_KEY` environment variable is set, the server runs in development mode and allows unauthenticated requests (except to `/health` which is always public). This simplifies local development.
+Set `DEV_MODE=true` to explicitly bypass authentication in local development. The server will log a prominent warning on startup when this flag is set.
+
+If `API_KEY` is not set and `DEV_MODE` is not `true`, the server will **refuse to start**. This is intentional — the previous behavior of silently disabling auth when `API_KEY` was unset could lead to accidentally deploying an unprotected service.
 
 ---
 
@@ -621,13 +623,25 @@ class QueryResponse(BaseModel):
 class ErrorResponse(BaseModel):
     error: str
 
+# Startup validation
+@app.on_event("startup")
+async def startup_checks():
+    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
+    api_key = os.getenv("API_KEY")
+    if not dev_mode and not api_key:
+        raise RuntimeError(
+            "API_KEY must be set. To bypass auth in local development, set DEV_MODE=true."
+        )
+    if dev_mode:
+        print("WARNING: DEV_MODE=true — authentication is disabled. Do not use in production.")
+
 # API Key Authentication
 async def verify_api_key(x_api_key: str = Header(None)):
     """Verify API key from request header"""
+    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
+    if dev_mode:
+        return  # Auth bypass in development
     expected_key = os.getenv("API_KEY")
-    if not expected_key:
-        # If no API key configured, allow request (dev mode)
-        return
     if x_api_key != expected_key:
         raise HTTPException(
             status_code=401,
@@ -875,14 +889,16 @@ BEDROCK_MODEL_ID=<bedrock-model-id>
 BEDROCK_KB_ID=<knowledge-base-id>
 MCP_SERVER_URL=http://mcp-server:8000
 API_KEY=<your-secret-api-key>
-FRONTEND_URL=https://your-app.com  # Optional: Production frontend origin for CORS
+DEV_MODE=true                        # Set to true to bypass auth in local development
+FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for CORS
 ```
 
 **API Key Configuration:**
 
 - Generate a secure random API key: `openssl rand -hex 32`
 - Keep this value secret - never commit to git
-- If `API_KEY` is not set, the server runs in development mode (no authentication required)
+- `API_KEY` is required unless `DEV_MODE=true` is set — the server will refuse to start if neither is configured
+- In local development, set `DEV_MODE=true` in your `.env` file to bypass auth without needing a key
 - Frontend must set `VITE_API_KEY` in `chat-ui/.env` to match the backend API key
 
 **CORS Configuration:**
@@ -1103,7 +1119,6 @@ These features are **not** in Phase 1 scope but planned for future iterations:
 - Simple header-based authentication (`X-API-Key`)
 - Suitable for initial development and demo
 - Protects against unauthorized access
-- All requests must use HTTPS in production (not HTTP)
 - API key should be rotated regularly
 
 **Limitations:**
@@ -1119,7 +1134,11 @@ These features are **not** in Phase 1 scope but planned for future iterations:
 - Never commit API keys to git
 - Store keys in environment variables
 - Use different keys for dev/staging/production
-- Enable development mode (no API_KEY set) for local work
+- Set `DEV_MODE=true` explicitly for local development (never in staging/production)
+
+**HTTPS/TLS:**
+
+TLS is enforced at the infrastructure level (AWS ALB), not in the application code. The container runs HTTP internally — this is the standard AWS/Fargate pattern. In production, the ALB listener is configured for HTTPS and forwards traffic to the container over HTTP on the internal network. Never expose the container port directly to the internet without TLS at the edge.
 
 **CORS Security:**
 
