@@ -1,0 +1,204 @@
+=============================================================================
+MCP SERVER - DOCKER COMMAND REFERENCE
+=============================================================================
+
+All commands assume you're running from the project root:
+/home/olise/Projects/spring_2026_capstone
+
+NOTE: This system uses docker-compose (with hyphen), not docker compose
+
+-----------------------------------------------------------------------------
+STARTING & STOPPING CONTAINERS
+-----------------------------------------------------------------------------
+
+Start all services:
+  cd infra/docker && docker-compose up -d
+
+Stop all services:
+  cd infra/docker && docker-compose down
+
+Start only database:
+  cd infra/docker && docker-compose up -d database
+
+Start only mcp-server:
+  cd infra/docker && docker-compose up -d mcp-server
+
+Restart mcp-server (after code changes):
+  cd infra/docker && docker-compose restart mcp-server
+
+-----------------------------------------------------------------------------
+VIEWING LOGS
+-----------------------------------------------------------------------------
+
+View all logs (real-time):
+  cd infra/docker && docker-compose logs -f
+
+View mcp-server logs only:
+  cd infra/docker && docker-compose logs -f mcp-server
+
+View last 50 lines:
+  cd infra/docker && docker-compose logs --tail=50 mcp-server
+
+-----------------------------------------------------------------------------
+CHECKING STATUS
+-----------------------------------------------------------------------------
+
+Check which containers are running:
+  cd infra/docker && docker-compose ps
+
+Check all containers (including stopped):
+  docker container ps -a
+
+-----------------------------------------------------------------------------
+DATABASE COMMANDS
+-----------------------------------------------------------------------------
+
+Connect to PostgreSQL database:
+  cd infra/docker && docker-compose exec database psql -U dev -d healthcare
+
+Run SQL file:
+  cd infra/docker && docker-compose exec -T database psql -U dev -d healthcare < ../../mcp-server/schema.sql
+
+Reset database (drop all tables):
+  cd infra/docker && docker-compose exec database psql -U dev -d healthcare -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+
+Run SQL command from terminal:
+  cd infra/docker && docker-compose exec database psql -U dev -d healthcare -c "SELECT * FROM patients;"
+
+-----------------------------------------------------------------------------
+INSIDE CONTAINER COMMANDS
+-----------------------------------------------------------------------------
+
+Open bash shell in mcp-server container:
+  cd infra/docker && docker-compose exec mcp-server bash
+
+Once inside container, you can:
+  python main.py              # Run the server
+  pytest                      # Run tests
+  pip list                    # See installed packages
+  ls -la                      # List files
+  exit                        # Exit container shell
+
+Open bash shell in database container:
+  cd infra/docker && docker-compose exec database bash
+
+-----------------------------------------------------------------------------
+REBUILDING AFTER CHANGES
+-----------------------------------------------------------------------------
+
+Rebuild mcp-server after requirements.txt changes:
+  cd infra/docker && docker-compose up -d --build mcp-server
+
+Rebuild all containers:
+  cd infra/docker && docker-compose up -d --build
+
+Force rebuild (ignore cache):
+  cd infra/docker && docker-compose build --no-cache mcp-server
+
+-----------------------------------------------------------------------------
+DEVELOPMENT WORKFLOW
+-----------------------------------------------------------------------------
+
+1. Edit code in mcp-server/ on your machine (VS Code)
+2. Changes appear in container automatically (volume mount)
+3. Restart container to apply changes:
+     cd infra/docker && docker-compose restart mcp-server
+4. View logs to see results:
+     cd infra/docker && docker-compose logs -f mcp-server
+
+For database changes:
+1. Edit schema.sql
+2. Drop and recreate:
+     cd infra/docker
+     docker-compose exec database psql -U dev -d healthcare -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+     docker-compose exec -T database psql -U dev -d healthcare < ../../mcp-server/schema.sql
+3. Refresh DBeaver to see changes
+
+-----------------------------------------------------------------------------
+CLEANUP COMMANDS
+-----------------------------------------------------------------------------
+
+Stop and remove containers:
+  cd infra/docker && docker-compose down
+
+Stop and remove containers + volumes (deletes database data):
+  cd infra/docker && docker-compose down -v
+
+Remove unused Docker resources:
+  docker system prune -f
+
+Nuclear option (clean everything):
+  docker system prune -a -f --volumes
+
+-----------------------------------------------------------------------------
+DATABASE CONNECTION INFO
+-----------------------------------------------------------------------------
+
+From host machine (DBeaver, psql, etc.):
+  Host: localhost
+  Port: 5432
+  Database: healthcare
+  Username: dev
+  Password: devpass
+  Connection String: postgresql://dev:devpass@localhost:5432/healthcare
+
+From inside containers (mcp-server, llm-orchestrator):
+  Host: database (Docker network hostname)
+  Port: 5432
+  Database: healthcare
+  Username: dev
+  Password: devpass
+  Connection String: postgresql://dev:devpass@database:5432/healthcare
+
+-----------------------------------------------------------------------------
+TROUBLESHOOTING
+-----------------------------------------------------------------------------
+
+Container won't start:
+  1. Check logs: docker-compose logs mcp-server
+  2. Check if port is in use: lsof -i :8000
+  3. Rebuild: docker-compose up -d --build mcp-server
+
+Can't connect to database:
+  1. Check if running: docker-compose ps
+  2. Check logs: docker-compose logs database
+  3. Restart: docker-compose restart database
+
+Code changes not appearing:
+  1. Make sure you're editing files on host, not inside container
+  2. Restart container: docker-compose restart mcp-server
+
+Database changes lost after restart:
+  - This is normal if you used "docker-compose down -v"
+  - Volumes persist data; removing volumes deletes data
+  - Use "docker-compose down" without -v to keep data
+
+-----------------------------------------------------------------------------
+USEFUL SHORTCUTS
+-----------------------------------------------------------------------------
+
+Create alias in ~/.bashrc for quick commands:
+  alias dcup='cd ~/Projects/spring_2026_capstone/infra/docker && docker-compose up -d'
+  alias dcdown='cd ~/Projects/spring_2026_capstone/infra/docker && docker-compose down'
+  alias dcps='cd ~/Projects/spring_2026_capstone/infra/docker && docker-compose ps'
+  alias dclogs='cd ~/Projects/spring_2026_capstone/infra/docker && docker-compose logs -f'
+  alias dcrestart='cd ~/Projects/spring_2026_capstone/infra/docker && docker-compose restart'
+
+Then run: source ~/.bashrc
+
+-----------------------------------------------------------------------------
+PSQL QUICK REFERENCE (when connected to database)
+-----------------------------------------------------------------------------
+
+\dt              List all tables
+\d table_name    Describe table structure
+\l               List all databases
+\du              List users
+\q               Quit psql
+\?               Help with psql commands
+\h SQL_COMMAND   Help with SQL command
+
+SELECT * FROM patients LIMIT 5;     View patient data
+\dt *.*                             List tables in all schemas
+
+=============================================================================

@@ -1,36 +1,37 @@
 # Core Framework
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-pydantic==2.5.3
-pydantic-settings==2.1.0
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
 
 # MCP Protocol
-mcp==1.26.0
-fastmcp==0.2.0
+mcp
+fastmcp
 
 # Database
-sqlalchemy==2.0.25
-asyncpg==0.29.0
-psycopg2-binary==2.9.9
+sqlalchemy
+asyncpg
+psycopg2-binary
 
 # AWS Integration
-boto3==1.34.34
-botocore==1.34.34
+boto3
+botocore
 
 # Authentication & Security
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-python-multipart==0.0.6
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
 
 # Data Processing
-numpy==1.26.4
-pandas==2.1.1
+numpy
+pandas
+pyyaml
 
 # Logging & Monitoring
-structlog==24.1.0
-python-json-logger==2.0.7
+structlog
+python-json-logger
 
 # Development & Testing
-pytest==7.4.4
-pytest-asyncio==0.23.3
-httpx==0.26.0
+pytest
+pytest-asyncio
+
