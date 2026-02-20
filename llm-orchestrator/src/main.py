@@ -1,23 +1,231 @@
 """
-LLM Orchestrator - Healthcare AI System
-Placeholder entry point - TODO: Adam will implement after ORCHESTRATOR-01
+LLM Orchestrator - FastAPI Application
 
-This service routes queries between RAG (Bedrock KB) and MCP (database tools).
+Handles routing, CORS, authentication, and rate limiting.
+Real query processing logic is added in subsequent implementation chunks.
 """
 
-import time
+import secrets
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Optional
 
-if __name__ == "__main__":
-    print("=" * 60)
-    print("LLM Orchestrator - Waiting for implementation")
-    print("=" * 60)
-    print("TODO: Adam will implement this after:")
-    print("  - ORCHESTRATOR-01: Research AWS Bedrock API")
-    print("  - ORCHESTRATOR-03: Design Orchestrator API Spec")
-    print()
-    print("This is a placeholder to allow Docker container to start.")
-    print("=" * 60)
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
-    # Keep container running
-    while True:
-        time.sleep(3600)
+from models import (
+    ConversationHistoryResponse,
+    ErrorResponse,
+    HealthResponse,
+    QueryRequest,
+    QueryResponse,
+)
+
+# ── Constants ─────────────────────────────────────────────────────
+
+VERSION = "0.1.0"
+
+# ── Logging ───────────────────────────────────────────────────────
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("orchestrator")
+
+# ── Rate Limiting ─────────────────────────────────────────────────
+
+
+def _rate_limit_key(request: Request) -> str:
+    """Key rate limits by API key so each caller gets its own budget.
+    Falls back to IP for unauthenticated requests (e.g. /health)."""
+    return request.headers.get("X-API-Key") or get_remote_address(request)
+
+
+limiter = Limiter(key_func=_rate_limit_key)
+
+# ── Startup / Lifespan ────────────────────────────────────────────
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Validate environment before accepting traffic.
+
+    Raises RuntimeError on misconfiguration so the container exits with
+    a non-zero code and the deployment fails visibly rather than silently
+    running without authentication.
+    """
+    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
+    api_key = os.getenv("API_KEY", "")
+
+    if not dev_mode and not api_key:
+        raise RuntimeError(
+            "API_KEY environment variable is not set. "
+            "Set API_KEY to a secret value, or set DEV_MODE=true to "
+            "explicitly bypass authentication for local development. "
+            "Generate a key with: openssl rand -hex 32"
+        )
+
+    if dev_mode:
+        logger.warning("=" * 60)
+        logger.warning("WARNING: DEV_MODE=true — authentication is DISABLED")
+        logger.warning("Never run with DEV_MODE=true in staging or production.")
+        logger.warning("=" * 60)
+    else:
+        logger.info("Authentication enabled. API key configured.")
+
+    logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
+
+    yield
+
+    logger.info("LLM Orchestrator shutting down")
+
+
+# ── Application ───────────────────────────────────────────────────
+
+app = FastAPI(
+    title="LLM Orchestrator",
+    version=VERSION,
+    description="Routes queries between RAG (Bedrock KB) and MCP (database tools)",
+    lifespan=lifespan,
+)
+
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# ── CORS ──────────────────────────────────────────────────────────
+
+_cors_origins = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://localhost:4173",
+]
+if _frontend_url := os.getenv("FRONTEND_URL"):
+    _cors_origins.append(_frontend_url)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key"],
+    max_age=600,
+)
+
+# ── Exception Handlers ────────────────────────────────────────────
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Convert Pydantic's 422 validation errors to 400 to match the API spec."""
+    errors = exc.errors()
+    
+    error_details = [
+        {
+            "field": ".".join(str(loc) for loc in err.get("loc", [])),
+            "message": err.get("msg", "Invalid request"),
+        }
+        for err in errors
+    ]
+    
+    return JSONResponse(
+        status_code=400,
+        content={"error": "Validation failed", "details": error_details}
+    )
+
+# ── Auth Dependency ───────────────────────────────────────────────
+
+
+async def require_api_key(
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+) -> None:
+    """FastAPI dependency that enforces API key authentication.
+
+    Bypassed entirely when DEV_MODE=true. The alias is required because
+    FastAPI normalizes header names to snake_case by default.
+    """
+    if os.getenv("DEV_MODE", "").lower() == "true":
+        return
+    expected = os.getenv("API_KEY", "")
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+# ── Routes ────────────────────────────────────────────────────────
+
+
+@app.get(
+    "/health",
+    response_model=HealthResponse,
+    tags=["Monitoring"],
+    summary="Health check — no authentication required",
+)
+async def health_check() -> HealthResponse:
+    return HealthResponse(
+        status="healthy",
+        version=VERSION,
+        timestamp=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    )
+
+
+@app.post(
+    "/api/query",
+    response_model=QueryResponse,
+    tags=["Queries"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Bad request"},
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+        503: {"model": ErrorResponse, "description": "Service unavailable"},
+    },
+)
+@limiter.limit("20/minute")
+async def query_endpoint(
+    request: Request,
+    body: QueryRequest,
+    _: None = Depends(require_api_key),
+) -> QueryResponse:
+    """Submit a query to the AI system.
+
+    STUB: Returns 503 until Bedrock/MCP query processing is implemented.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Query processing not yet implemented",
+    )
+
+
+@app.get(
+    "/api/conversation/{conversation_id}",
+    response_model=ConversationHistoryResponse,
+    tags=["Conversations"],
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        404: {"model": ErrorResponse, "description": "Conversation not found"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+        503: {"model": ErrorResponse, "description": "Service unavailable"},
+    },
+)
+@limiter.limit("20/minute")
+async def get_conversation(
+    request: Request,
+    conversation_id: str,
+    _: None = Depends(require_api_key),
+) -> ConversationHistoryResponse:
+    """Retrieve conversation history by ID.
+
+    STUB: Returns 503 until conversation management is implemented.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Conversation history not yet implemented",
+    )
