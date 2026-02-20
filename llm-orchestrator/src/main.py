@@ -5,6 +5,7 @@ Handles routing, CORS, authentication, and rate limiting.
 Real query processing logic is added in subsequent implementation chunks.
 """
 
+import secrets
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -127,9 +128,19 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """Convert Pydantic's 422 validation errors to 400 to match the API spec."""
     errors = exc.errors()
-    message = errors[0].get("msg", "Invalid request") if errors else "Invalid request"
-    return JSONResponse(status_code=400, content={"error": message})
-
+    
+    error_details = [
+        {
+            "field": ".".join(str(loc) for loc in err.get("loc", [])),
+            "message": err.get("msg", "Invalid request"),
+        }
+        for err in errors
+    ]
+    
+    return JSONResponse(
+        status_code=400,
+        content={"error": "Validation failed", "details": error_details}
+    )
 
 # ── Auth Dependency ───────────────────────────────────────────────
 
@@ -145,7 +156,7 @@ async def require_api_key(
     if os.getenv("DEV_MODE", "").lower() == "true":
         return
     expected = os.getenv("API_KEY", "")
-    if not x_api_key or x_api_key != expected:
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
