@@ -275,6 +275,109 @@ class MilitaryService(Base):
     patient = relationship("Patient", back_populates="military_service")
 
 
+class SpecialAuthority(Base):
+    """Special authority eligibilities (Agent Orange, burn pits, etc.)"""
+    __tablename__ = "special_authorities"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="CASCADE"), nullable=False, index=True)
+    authority_type = Column(String(50), nullable=False, index=True)
+    verified = Column(Boolean, default=False)
+    verification_date = Column(Date)
+    verification_source = Column(String(200))
+    exposure_location = Column(String(200))
+    exposure_start_date = Column(Date)
+    exposure_end_date = Column(Date)
+    exposure_details = Column(Text)
+    registry_exam_date = Column(Date)
+    registry_exam_location = Column(String(200))
+    status = Column(String(20), default="ACTIVE")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ServiceConnectionDetermination(Base):
+    """Service connection determination per encounter"""
+    __tablename__ = "service_connection_determinations"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    encounter_id = Column(UUID(as_uuid=True), ForeignKey("encounters.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="CASCADE"), nullable=False, index=True)
+    related_to_sc_disability = Column(Boolean)
+    related_to_agent_orange = Column(Boolean)
+    related_to_ionizing_radiation = Column(Boolean)
+    related_to_shad = Column(Boolean)
+    related_to_camp_lejeune = Column(Boolean)
+    related_to_toxic_airborne_hazards = Column(Boolean)
+    ai_recommended_sc_related = Column(Boolean)
+    ai_confidence_score = Column(Numeric(5, 4))
+    ai_rationale = Column(Text)
+    provider_override = Column(Boolean, default=False)
+    provider_rationale = Column(Text)
+    determination_notes = Column(Text)
+    documenting_provider = Column(String(100))
+    determination_date = Column(DateTime, default=datetime.utcnow)
+    review_status = Column(String(50), default="PENDING", index=True)
+    reviewer = Column(String(100))
+    review_date = Column(DateTime)
+    review_notes = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PresumptiveCondition(Base):
+    """Reference table for presumptive service-connected conditions"""
+    __tablename__ = "presumptive_conditions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exposure_type = Column(String(50), nullable=False, index=True)
+    condition_name = Column(String(200), nullable=False)
+    icd10_codes = Column(Text)  # Array stored as text
+    vba_code = Column(String(10))
+    cfr_citation = Column(String(100))
+    effective_date = Column(Date)
+    service_location = Column(Text)
+    service_date_start = Column(Date)
+    service_date_end = Column(Date)
+    minimum_service_days = Column(Integer)
+    notes = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ClinicalReminder(Base):
+    """Clinical reminders for follow-up care"""
+    __tablename__ = "clinical_reminders"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="CASCADE"), nullable=False, index=True)
+    reminder_name = Column(String(200), nullable=False)
+    reminder_type = Column(String(50))
+    sc_related = Column(Boolean, default=False, index=True)
+    sc_disability_id = Column(UUID(as_uuid=True), ForeignKey("rated_disabilities.id"))
+    due_date = Column(Date, index=True)
+    last_completed_date = Column(Date)
+    next_due_date = Column(Date)
+    frequency_days = Column(Integer)
+    status = Column(String(20), default="DUE", index=True)
+    resolved_date = Column(DateTime)
+    resolved_by = Column(String(100))
+    resolution_notes = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class VBADisabilityCode(Base):
+    """Reference table for VBA disability codes"""
+    __tablename__ = "vba_disability_codes"
+
+    code = Column(String(10), primary_key=True)
+    description = Column(Text, nullable=False)
+    category = Column(String(100))
+    body_system = Column(String(100))
+    icd10_mappings = Column(Text)  # Array stored as text
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 # ============================================================
 # Helper Functions
 # ============================================================

@@ -25,6 +25,16 @@ from core.audit import log_system_event
 from tools.get_patients_by_age import tool as age_tool
 from tools.get_patient_full_info import tool as full_info_tool
 
+# VA-specific tools
+from tools.search_veterans_by_exposure import tool as search_exposure_tool
+from tools.get_patient_sc_disabilities import tool as sc_disabilities_tool
+from tools.find_high_priority_veterans_overdue import tool as overdue_veterans_tool
+from tools.check_presumptive_eligibility import tool as presumptive_tool
+from tools.get_sc_determination_queue import tool as sc_queue_tool
+from tools.get_sc_clinical_reminders import tool as sc_reminders_tool
+from tools.search_veterans_by_condition_exposure import tool as condition_exposure_tool
+from tools.get_veteran_military_summary import tool as military_summary_tool
+
 
 # ============================================================
 # Application Lifecycle
@@ -175,6 +185,16 @@ async def root():
 # Each tool lives in its own folder under tools/
 app.include_router(age_tool.router, prefix="/tools", tags=["Patient Age Filtering"])
 app.include_router(full_info_tool.router, prefix="/tools", tags=["Patient Full Info"])
+
+# VA-specific tools
+app.include_router(search_exposure_tool.router, prefix="/tools", tags=["VA Eligibility"])
+app.include_router(sc_disabilities_tool.router, prefix="/tools", tags=["VA Eligibility"])
+app.include_router(overdue_veterans_tool.router, prefix="/tools", tags=["Quality of Care"])
+app.include_router(presumptive_tool.router, prefix="/tools", tags=["VA Eligibility"])
+app.include_router(sc_queue_tool.router, prefix="/tools", tags=["Workflow"])
+app.include_router(sc_reminders_tool.router, prefix="/tools", tags=["Quality of Care"])
+app.include_router(condition_exposure_tool.router, prefix="/tools", tags=["VA Eligibility"])
+app.include_router(military_summary_tool.router, prefix="/tools", tags=["VA Eligibility"])
 
 
 # ============================================================

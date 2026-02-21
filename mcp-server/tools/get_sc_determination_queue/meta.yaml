@@ -1,0 +1,55 @@
+name: get_sc_determination_queue
+description: Get encounters pending service connection determination review for provider workflow
+version: 1.0.0
+category: workflow
+
+required_roles:
+  - provider
+  - eligibility_specialist
+
+endpoints:
+  - name: get_sc_determination_queue
+    path: /tools/get_sc_determination_queue
+    method: GET
+    description: Retrieve encounters needing SC determination review
+
+input_schema:
+  get_sc_determination_queue:
+    review_status:
+      type: string
+      required: false
+      default: "PENDING"
+      options: ["PENDING", "APPROVED", "REJECTED", "NEEDS_CORRECTION"]
+      description: Review status to filter by
+      example: "PENDING"
+
+    min_confidence:
+      type: number
+      required: false
+      default: 0.0
+      min: 0.0
+      max: 1.0
+      description: Minimum AI confidence score (0.0 to 1.0)
+      example: 0.0
+
+    max_confidence:
+      type: number
+      required: false
+      default: 1.0
+      min: 0.0
+      max: 1.0
+      description: Maximum AI confidence score (0.0 to 1.0)
+      example: 0.8
+
+    limit:
+      type: integer
+      required: false
+      default: 50
+      max: 200
+      description: Maximum number of results
+      example: 50
+
+use_cases:
+  - "Show me encounters pending SC determination review"
+  - "Find low-confidence AI recommendations that need review"
+  - "What encounters need service connection determination?"

@@ -1,0 +1,28 @@
+name: get_veteran_military_summary
+description: Get complete military service history with exposures and VA eligibility in one view
+version: 1.0.0
+category: va_eligibility
+
+required_roles:
+  - provider
+  - benefits_coordinator
+  - eligibility_specialist
+
+endpoints:
+  - name: get_veteran_military_summary
+    path: /tools/get_veteran_military_summary/{patient_id}
+    method: GET
+    description: Retrieve complete veteran military summary
+
+input_schema:
+  get_veteran_military_summary:
+    patient_id:
+      type: string
+      required: true
+      description: Patient UUID
+      example: "123e4567-e89b-12d3-a456-426614174000"
+
+use_cases:
+  - "Show me complete military history for this veteran"
+  - "What exposures does this patient have?"
+  - "Get full veteran benefits summary"

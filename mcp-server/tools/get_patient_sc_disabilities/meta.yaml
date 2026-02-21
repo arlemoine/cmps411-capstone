@@ -1,0 +1,28 @@
+name: get_patient_sc_disabilities
+description: Get all service-connected disabilities for a veteran with ratings and connection types
+version: 1.0.0
+category: va_eligibility
+
+required_roles:
+  - provider
+  - eligibility_specialist
+  - benefits_coordinator
+
+endpoints:
+  - name: get_patient_sc_disabilities
+    path: /tools/get_patient_sc_disabilities/{patient_id}
+    method: GET
+    description: Retrieve all rated disabilities for a specific veteran
+
+input_schema:
+  get_patient_sc_disabilities:
+    patient_id:
+      type: string
+      required: true
+      description: Patient UUID
+      example: "123e4567-e89b-12d3-a456-426614174000"
+
+use_cases:
+  - "What are this veteran's service-connected disabilities?"
+  - "What is the patient's combined SC rating?"
+  - "Show me all rated disabilities for this patient"
