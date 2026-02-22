@@ -15,7 +15,9 @@ class ConversationManager:
     """In-memory conversation store with sliding-window history and TTL expiry."""
 
     MAX_HISTORY_MESSAGES: int = 10
+    MAX_MESSAGE_LENGTH: int = 32_000
     TTL_HOURS: int = 1
+    _VALID_ROLES: frozenset = frozenset({"user", "assistant"})
 
     def __init__(self) -> None:
         self._conversations: Dict[str, Dict[str, Any]] = {}
@@ -40,10 +42,19 @@ class ConversationManager:
     ) -> None:
         """Append a message to the conversation and slide the history window.
 
-        Raises ValueError if conv_id does not exist.
+        Raises ValueError if conv_id does not exist, role is invalid,
+        content is empty, or content exceeds MAX_MESSAGE_LENGTH.
         """
         if conv_id not in self._conversations:
             raise ValueError(f"Conversation {conv_id!r} not found")
+        if role not in self._VALID_ROLES:
+            raise ValueError(f"Invalid role {role!r}. Must be 'user' or 'assistant'")
+        if not content.strip():
+            raise ValueError("Message content cannot be empty")
+        if len(content) > self.MAX_MESSAGE_LENGTH:
+            raise ValueError(
+                f"Message content exceeds maximum length of {self.MAX_MESSAGE_LENGTH} characters"
+            )
 
         message: Dict[str, Any] = {"role": role, "content": content}
         if sources:
