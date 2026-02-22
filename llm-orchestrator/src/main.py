@@ -100,8 +100,14 @@ async def lifespan(app: FastAPI):
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
     _cleanup_task = asyncio.create_task(_cleanup_loop())
-    yield
-    _cleanup_task.cancel()
+    try:
+        yield
+    finally:
+        _cleanup_task.cancel()
+        try:
+            await _cleanup_task
+        except asyncio.CancelledError:
+            pass
 
     logger.info("LLM Orchestrator shutting down")
 
