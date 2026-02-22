@@ -241,7 +241,7 @@ async def get_conversation(
 ) -> ConversationHistoryResponse:
     """Retrieve conversation history by ID."""
     if not _CONV_ID_RE.match(conversation_id):
-        raise HTTPException(status_code=400, detail="Invalid conversation_id format")
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>")
     try:
         messages = conversation_manager.get_history(conversation_id)
     except ValueError:
