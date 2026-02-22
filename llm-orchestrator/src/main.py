@@ -5,6 +5,8 @@ Handles routing, CORS, authentication, and rate limiting.
 Real query processing logic is added in subsequent implementation chunks.
 """
 
+import asyncio
+import re
 import secrets
 import logging
 import os
@@ -20,6 +22,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from conversation_manager import ConversationManager
 from models import (
     ConversationHistoryResponse,
     ErrorResponse,
@@ -31,6 +34,8 @@ from models import (
 # ── Constants ─────────────────────────────────────────────────────
 
 VERSION = "0.1.0"
+
+_CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
 
 # ── Logging ───────────────────────────────────────────────────────
 
@@ -51,7 +56,18 @@ def _rate_limit_key(request: Request) -> str:
 
 limiter = Limiter(key_func=_rate_limit_key)
 
+conversation_manager = ConversationManager()
+
 # ── Startup / Lifespan ────────────────────────────────────────────
+
+
+async def _cleanup_loop() -> None:
+    """Evict expired conversations every 15 minutes."""
+    while True:
+        await asyncio.sleep(15 * 60)
+        removed = conversation_manager.cleanup_old_conversations()
+        if removed:
+            logger.info("Cleaned up %d expired conversation(s)", removed)
 
 
 @asynccontextmanager
@@ -83,7 +99,15 @@ async def lifespan(app: FastAPI):
 
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
-    yield
+    _cleanup_task = asyncio.create_task(_cleanup_loop())
+    try:
+        yield
+    finally:
+        _cleanup_task.cancel()
+        try:
+            await _cleanup_task
+        except asyncio.CancelledError:
+            pass
 
     logger.info("LLM Orchestrator shutting down")
 
@@ -209,10 +233,10 @@ async def query_endpoint(
     response_model=ConversationHistoryResponse,
     tags=["Conversations"],
     responses={
+        400: {"model": ErrorResponse, "description": "Invalid conversation_id format"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
         404: {"model": ErrorResponse, "description": "Conversation not found"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
-        503: {"model": ErrorResponse, "description": "Service unavailable"},
     },
 )
 @limiter.limit("20/minute")
@@ -221,11 +245,15 @@ async def get_conversation(
     conversation_id: str,
     _: None = Depends(require_api_key),
 ) -> ConversationHistoryResponse:
-    """Retrieve conversation history by ID.
-
-    STUB: Returns 503 until conversation management is implemented.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Conversation history not yet implemented",
+    """Retrieve conversation history by ID."""
+    if not _CONV_ID_RE.match(conversation_id):
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>")
+    try:
+        messages = conversation_manager.get_history(conversation_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return ConversationHistoryResponse(
+        conversation_id=conversation_id,
+        messages=messages,
+        message_count=len(messages),
     )
