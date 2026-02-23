@@ -105,6 +105,44 @@ class TestAddMessage:
 
         assert "sources" not in cm.get_history(conv_id)[0]
 
+    def test_empty_sources_list_not_stored(self):
+        """sources=[] is falsy, so the 'if sources:' guard treats it the same as None."""
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+
+        cm.add_message(conv_id, "user", "A question", sources=[])
+
+        assert "sources" not in cm.get_history(conv_id)[0]
+
+    def test_message_at_max_length_is_accepted(self):
+        """A message at exactly MAX_MESSAGE_LENGTH characters must be stored."""
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        content = "x" * ConversationManager.MAX_MESSAGE_LENGTH
+
+        cm.add_message(conv_id, "user", content)
+
+        assert len(cm.get_history(conv_id)[0]["content"]) == ConversationManager.MAX_MESSAGE_LENGTH
+
+    def test_message_exceeding_max_length_raises(self):
+        """A message one character over MAX_MESSAGE_LENGTH must raise ValueError."""
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        too_long = "x" * (ConversationManager.MAX_MESSAGE_LENGTH + 1)
+
+        with pytest.raises(ValueError):
+            cm.add_message(conv_id, "user", too_long)
+
+    def test_unicode_content_is_stored_correctly(self):
+        """Multi-byte characters and emoji must round-trip through storage unchanged."""
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        content = "Hello 世界 🌍 café"
+
+        cm.add_message(conv_id, "user", content)
+
+        assert cm.get_history(conv_id)[0]["content"] == content
+
     def test_sliding_window_enforced(self):
         """Adding more than MAX_HISTORY_MESSAGES keeps only the most recent N."""
         cm = ConversationManager()

@@ -8,6 +8,7 @@ directory and all subdirectories.
 """
 
 import os
+import secrets
 import pytest
 from fastapi.testclient import TestClient
 
@@ -51,19 +52,22 @@ def client():
 @pytest.fixture
 def auth_client():
     """
-    A TestClient with DEV_MODE disabled and a known API key set.
+    A TestClient with DEV_MODE disabled and a per-run generated API key.
 
     Use this fixture in tests that need to exercise the real authentication
     path — verifying 401 responses, confirming the correct key is accepted,
     and testing information-disclosure behaviour.
 
-    The key value "test-api-key-for-unit-tests-32ch" is only used in tests
-    and is never a real credential.
+    The key is generated fresh each run via secrets.token_urlsafe() and
+    attached as c.test_api_key so tests can reference the correct value
+    without hardcoding it.
     """
     os.environ.pop("DEV_MODE", None)
-    os.environ["API_KEY"] = "test-api-key-for-unit-tests-32ch"
+    test_api_key = secrets.token_urlsafe(32)
+    os.environ["API_KEY"] = test_api_key
     from main import app
     with TestClient(app) as c:
+        c.test_api_key = test_api_key
         yield c
     # Teardown: restore DEV_MODE so subsequent tests are unaffected.
     os.environ["DEV_MODE"] = "true"
