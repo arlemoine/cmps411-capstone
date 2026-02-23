@@ -201,3 +201,33 @@ class TestRAGServiceQuery:
         result = await service.query("Query", [])
 
         assert result.sources[0].metadata.get("uri") == "s3://my-bucket/my-doc.pdf"
+
+    async def test_query_derives_title_from_uri(self):
+        """query() adds a human-readable title to metadata by parsing the filename."""
+        chunks = [
+            {"text": "Content", "uri": "s3://bucket/docs/diabetes_management_protocol.md"},
+        ]
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].metadata.get("title") == "Diabetes Management Protocol"
+
+    async def test_query_title_handles_missing_uri(self):
+        """query() produces an empty title gracefully when the URI is blank."""
+        chunks = [{"text": "Content", "uri": ""}]
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].metadata.get("title") == ""

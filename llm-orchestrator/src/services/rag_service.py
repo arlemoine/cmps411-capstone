@@ -88,7 +88,19 @@ class RAGService:
                 citation=f"[{i + 1}]",
                 type="rag",
                 description=chunk["text"],
-                metadata={"uri": chunk["uri"]},
+                metadata={"uri": chunk["uri"], "title": _uri_to_title(chunk["uri"])},
             )
             for i, chunk in enumerate(chunks)
         ]
+
+
+def _uri_to_title(uri: str) -> str:
+    """Derive a human-readable document title from an S3 URI.
+
+    s3://bucket/docs/diabetes_management_protocol.md → 'Diabetes Management Protocol'
+    """
+    if not uri:
+        return ""
+    filename = uri.rsplit("/", 1)[-1]
+    name = filename.rsplit(".", 1)[0]
+    return name.replace("_", " ").title()
