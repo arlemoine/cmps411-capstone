@@ -30,6 +30,8 @@ from models import (
     QueryRequest,
     QueryResponse,
 )
+from services.bedrock_service import BedrockService, BedrockServiceError
+from services.rag_service import RAGService
 
 # ── Constants ─────────────────────────────────────────────────────
 
@@ -96,6 +98,18 @@ async def lifespan(app: FastAPI):
         logger.warning("=" * 60)
     else:
         logger.info("Authentication enabled. API key configured.")
+
+    aws_region = os.getenv("AWS_REGION", "us-east-1")
+    bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "")
+    bedrock_kb_id = os.getenv("BEDROCK_KB_ID", "")
+
+    if bedrock_model_id and bedrock_kb_id:
+        bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
+        app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
+        logger.info("RAG service initialized (model=%s, kb=%s)", bedrock_model_id, bedrock_kb_id)
+    else:
+        app.state.rag_service = None
+        logger.warning("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
 
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
@@ -209,6 +223,7 @@ async def health_check() -> HealthResponse:
         400: {"model": ErrorResponse, "description": "Bad request"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+        502: {"model": ErrorResponse, "description": "Upstream service error"},
         503: {"model": ErrorResponse, "description": "Service unavailable"},
     },
 )
@@ -218,14 +233,35 @@ async def query_endpoint(
     body: QueryRequest,
     _: None = Depends(require_api_key),
 ) -> QueryResponse:
-    """Submit a query to the AI system.
+    """Submit a query to the AI system (RAG via Bedrock Knowledge Base)."""
+    rag_service = request.app.state.rag_service
+    if rag_service is None:
+        raise HTTPException(status_code=503, detail="Query service is not configured")
 
-    STUB: Returns 503 until Bedrock/MCP query processing is implemented.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Query processing not yet implemented",
+    conv_id = body.conversation_id or conversation_manager.create_conversation()
+
+    try:
+        history = conversation_manager.get_history(conv_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    conversation_manager.add_message(conv_id, "user", body.query)
+
+    try:
+        result = await rag_service.query(body.query, history)
+    except BedrockServiceError as exc:
+        logger.error("Bedrock error for conv %s: %s", conv_id, exc)
+        raise HTTPException(status_code=502, detail="Upstream AI service error")
+
+    result.conversation_id = conv_id
+    conversation_manager.add_message(
+        conv_id,
+        "assistant",
+        result.response,
+        sources=[s.model_dump() for s in result.sources],
     )
+
+    return result
 
 
 @app.get(
