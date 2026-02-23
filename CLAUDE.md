@@ -54,7 +54,7 @@ The system allows healthcare professionals to ask questions that are answered us
 The project uses Docker for local development with containerized services:
 - MCP Server (Python)
 - LLM Orchestrator (Python)
-- Chat UI (React/Nginx)
+- Chat UI (React/Vite)
 - Database (PostgreSQL)
 
 All services communicate via Docker bridge network. Infrastructure setup is managed by the Infra lead.
@@ -111,7 +111,7 @@ Container must be running (`docker ps` to check). Start with `docker compose up 
 
 The repository is organized by system component (aligned with Jira epics):
 
-```
+```text
 .
 ├── .pipelines/           # Azure DevOps CI/CD pipeline definitions
 ├── chat-ui/              # Frontend Chat Interface (Epic 1)
@@ -123,6 +123,7 @@ The repository is organized by system component (aligned with Jira epics):
 │   └── terraform/        # Infrastructure as Code (planned)
 ├── docs/                 # Documentation
 │   ├── setup.md                 # Getting started guide
+│   ├── api_specification.md     # LLM Orchestrator API reference
 │   ├── components/              # Per-component documentation
 │   │   ├── chat_ui.md
 │   │   ├── llm_orchestrator.md
@@ -143,7 +144,7 @@ The repository is organized by system component (aligned with Jira epics):
 ## Team Roles
 
 - **Infra**: Environment design and maintenance (Adriean Lemoine)
-- **Frontend**: React + TypeScript chat UI development (Paul)
+- **Frontend**: React + TypeScript chat UI development (Paul + Hunter)
 - **Orchestrator**: LLM routing and Bedrock API integration (Adam)
 - **MCP**: Database tool implementation and MCP server (Sebastian)
 - **RAG**: Document ingestion and retrieval tuning (Hunter)
@@ -182,7 +183,7 @@ The project is organized into 6 Jira epics that represent parallel workstreams:
 5. **DSS Team / External Dependencies** - Coordination with external teams and systems
 6. **RAG / Knowledge Base Setup** - S3, Bedrock Knowledge Base, document ingestion, embeddings
 
-These epics complement the linear development phases outlined above by showing how work is organized across the team.
+These epics organize the parallel development focuses by showing how work is divided across the team.
 
 ## MCP Tools (Planned)
 
@@ -227,7 +228,7 @@ Each tool:
 
 ## Important Notes
 
-- This is an early-stage project with skeleton infrastructure
+- The project is under active development — check each component's doc in `docs/components/` for current implementation status
 - Focus is on AWS serverless architecture (Fargate, Lambda, Bedrock)
 - Component documentation is in `docs/components/` - one file per component with General, Setup, Development, and Q&A sections
 - Infrastructure setup (Docker, AWS resources) is managed by the Infra lead
