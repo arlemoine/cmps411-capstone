@@ -1,16 +1,28 @@
-"""
-Integration tests for POST /api/query.
-
-The endpoint is currently a stub that returns 503. Tests here cover:
-  - Stub behaviour          →  503 (documents current state, will be updated)
-  - Input validation        →  400 for empty query, missing query, bad conv_id
-  - Auth enforcement        →  401 without API key
-
-The validation tests (400 cases) remain valid after the stub is implemented
-because Pydantic validation runs before the route handler regardless of
-service state.
-"""
+"""Integration tests for POST /api/query."""
 
 
 class TestQueryEndpoint:
-    pass
+
+    def test_stub_returns_503(self, client):
+        """Documents current stub behaviour — update this test when the endpoint is implemented."""
+        response = client.post("/api/query", json={"query": "What is diabetes?"})
+        assert response.status_code == 503
+
+    def test_empty_query_returns_400(self, client):
+        response = client.post("/api/query", json={"query": ""})
+        assert response.status_code == 400
+
+    def test_missing_query_field_returns_400(self, client):
+        response = client.post("/api/query", json={})
+        assert response.status_code == 400
+
+    def test_invalid_conversation_id_in_body_returns_400(self, client):
+        response = client.post(
+            "/api/query",
+            json={"query": "Follow up", "conversation_id": "not_a_valid_id"},
+        )
+        assert response.status_code == 400
+
+    def test_requires_auth(self, auth_client):
+        response = auth_client.post("/api/query", json={"query": "What is diabetes?"})
+        assert response.status_code == 401

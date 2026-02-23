@@ -1,14 +1,20 @@
-"""
-Integration tests for GET /health.
-
-These tests send real HTTP requests through the full FastAPI stack using
-TestClient (from conftest.py). Unlike unit tests, they exercise middleware,
-dependencies, and response serialization together.
-
-The health endpoint is used by Docker and load balancers to determine if
-the container is alive — it is the most availability-critical endpoint.
-"""
+"""Integration tests for GET /health."""
 
 
 class TestHealthEndpoint:
-    pass
+
+    def test_returns_200(self, client):
+        response = client.get("/health")
+        assert response.status_code == 200
+
+    def test_returns_correct_schema(self, client):
+        data = client.get("/health").json()
+        assert data["status"] == "healthy"
+        assert data["version"] == "0.1.0"
+        assert "timestamp" in data
+        assert data["timestamp"].endswith("Z")
+
+    def test_no_auth_required(self, auth_client):
+        """Health checks must succeed without an API key — load balancers send unauthenticated probes."""
+        response = auth_client.get("/health")  # no X-API-Key header
+        assert response.status_code == 200
