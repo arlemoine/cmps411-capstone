@@ -28,10 +28,13 @@ class RAGService:
         region: str,
         kb_id: str,
         client=None,
+        s3_client=None,
     ) -> None:
         self._bedrock = bedrock_service
         self._kb_id = kb_id
+        self._region = region
         self._client = client or boto3.client("bedrock-agent-runtime", region_name=region)
+        self._s3 = s3_client or boto3.client("s3", region_name=region)
 
     async def query(self, query: str, conversation_history: list[dict]) -> QueryResponse:
         """Retrieve context from the Knowledge Base and generate a cited response.
@@ -81,6 +84,22 @@ class RAGService:
         """Format numbered chunks for the user message context section."""
         return "\n".join(f"[{i + 1}] {chunk['text']}" for i, chunk in enumerate(chunks))
 
+    def _presign(self, s3_uri: str, expires: int = 3600) -> str:
+        """Return a presigned HTTPS URL for the given S3 URI, or empty string on failure."""
+        if not s3_uri:
+            return ""
+        try:
+            without_scheme = s3_uri.removeprefix("s3://")
+            bucket, _, key = without_scheme.partition("/")
+            return self._s3.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": bucket, "Key": key},
+                ExpiresIn=expires,
+            )
+        except Exception:
+            logger.warning("Failed to generate presigned URL for %s", s3_uri)
+            return ""
+
     def _build_sources(self, chunks: list[dict]) -> list[Source]:
         """Build Source objects from retrieved chunks."""
         return [
@@ -88,7 +107,11 @@ class RAGService:
                 citation=f"[{i + 1}]",
                 type="rag",
                 description=chunk["text"],
-                metadata={"uri": chunk["uri"], "title": _uri_to_title(chunk["uri"])},
+                metadata={
+                    "uri": chunk["uri"],
+                    "title": _uri_to_title(chunk["uri"]),
+                    "url": self._presign(chunk["uri"]),
+                },
             )
             for i, chunk in enumerate(chunks)
         ]
