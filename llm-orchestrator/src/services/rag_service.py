@@ -4,11 +4,17 @@ import asyncio
 import logging
 
 import boto3
+from botocore.exceptions import ClientError
 
 from models import QueryResponse, Source
 from services.bedrock_service import BedrockService
 
 logger = logging.getLogger("orchestrator.rag")
+
+
+class RAGServiceError(Exception):
+    """Raised when the Bedrock Knowledge Base retrieve call fails."""
+
 
 _SYSTEM_PROMPT = (
     "You are a helpful healthcare information assistant. "
@@ -66,11 +72,14 @@ class RAGService:
 
     async def _retrieve(self, query: str) -> list[dict]:
         """Call the Knowledge Base and return normalized chunks."""
-        response = await asyncio.to_thread(
-            self._client.retrieve,
-            knowledgeBaseId=self._kb_id,
-            retrievalQuery={"text": query},
-        )
+        try:
+            response = await asyncio.to_thread(
+                self._client.retrieve,
+                knowledgeBaseId=self._kb_id,
+                retrievalQuery={"text": query},
+            )
+        except ClientError as exc:
+            raise RAGServiceError(f"Knowledge Base retrieve failed: {exc}") from exc
 
         return [
             {

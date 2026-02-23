@@ -240,6 +240,12 @@ async def query_endpoint(
 
     conv_id = body.conversation_id or conversation_manager.create_conversation()
 
+    if body.conversation_id and not _CONV_ID_RE.match(body.conversation_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>",
+        )
+
     try:
         history = conversation_manager.get_history(conv_id)
     except ValueError:
@@ -249,8 +255,8 @@ async def query_endpoint(
 
     try:
         result = await rag_service.query(body.query, history)
-    except BedrockServiceError as exc:
-        logger.error("Bedrock error for conv %s: %s", conv_id, exc)
+    except BedrockServiceError:
+        logger.error("Bedrock upstream error for conversation %s", conv_id)
         raise HTTPException(status_code=502, detail="Upstream AI service error")
 
     result.conversation_id = conv_id

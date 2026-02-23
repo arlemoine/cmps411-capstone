@@ -4,9 +4,12 @@ import asyncio
 import logging
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 logger = logging.getLogger("orchestrator.bedrock")
+
+_BEDROCK_CONFIG = Config(connect_timeout=5, read_timeout=60)
 
 
 class BedrockServiceError(Exception):
@@ -18,7 +21,9 @@ class BedrockService:
 
     def __init__(self, region: str, model_id: str, client=None) -> None:
         self._model_id = model_id
-        self._client = client or boto3.client("bedrock-runtime", region_name=region)
+        self._client = client or boto3.client(
+            "bedrock-runtime", region_name=region, config=_BEDROCK_CONFIG
+        )
 
     async def invoke(self, system_prompt: str, messages: list[dict]) -> str:
         """Invoke the configured Claude model and return the response text.
