@@ -1,0 +1,94 @@
+"""RAG service — retrieves from Bedrock Knowledge Base and generates responses."""
+
+import asyncio
+import logging
+
+import boto3
+
+from models import QueryResponse, Source
+from services.bedrock_service import BedrockService
+
+logger = logging.getLogger("orchestrator.rag")
+
+_SYSTEM_PROMPT = (
+    "You are a helpful healthcare information assistant. "
+    "Answer the user's question using ONLY the provided context. "
+    "Cite your sources inline using the numbered references provided, e.g. [1], [2]. "
+    "If the context does not contain enough information to answer the question, "
+    "say so clearly rather than speculating."
+)
+
+
+class RAGService:
+    """Retrieves relevant documents from Bedrock Knowledge Base and generates responses."""
+
+    def __init__(
+        self,
+        bedrock_service: BedrockService,
+        region: str,
+        kb_id: str,
+        client=None,
+    ) -> None:
+        self._bedrock = bedrock_service
+        self._kb_id = kb_id
+        self._client = client or boto3.client("bedrock-agent-runtime", region_name=region)
+
+    async def query(self, query: str, conversation_history: list[dict]) -> QueryResponse:
+        """Retrieve context from the Knowledge Base and generate a cited response.
+
+        Args:
+            query: The user's current question.
+            conversation_history: Prior messages as [{role, content, ...}, ...].
+
+        Returns:
+            A QueryResponse with the generated response text and cited sources.
+            The ``conversation_id`` field is left as an empty string — the caller
+            (endpoint) is responsible for filling it in.
+        """
+        chunks = await self._retrieve(query)
+        context_block = self._build_context_block(chunks)
+
+        user_content = query
+        if context_block:
+            user_content = f"{query}\n\nContext:\n{context_block}"
+
+        messages = [*conversation_history, {"role": "user", "content": user_content}]
+        response_text = await self._bedrock.invoke(_SYSTEM_PROMPT, messages=messages)
+
+        return QueryResponse(
+            conversation_id="",
+            response=response_text,
+            sources=self._build_sources(chunks),
+        )
+
+    async def _retrieve(self, query: str) -> list[dict]:
+        """Call the Knowledge Base and return normalized chunks."""
+        response = await asyncio.to_thread(
+            self._client.retrieve,
+            knowledgeBaseId=self._kb_id,
+            retrievalQuery={"text": query},
+        )
+
+        return [
+            {
+                "text": result["content"]["text"],
+                "uri": result.get("location", {}).get("s3Location", {}).get("uri", ""),
+            }
+            for result in response.get("retrievalResults", [])
+        ]
+
+    def _build_context_block(self, chunks: list[dict]) -> str:
+        """Format numbered chunks for the user message context section."""
+        return "\n".join(f"[{i + 1}] {chunk['text']}" for i, chunk in enumerate(chunks))
+
+    def _build_sources(self, chunks: list[dict]) -> list[Source]:
+        """Build Source objects from retrieved chunks."""
+        return [
+            Source(
+                citation=f"[{i + 1}]",
+                type="rag",
+                description=chunk["text"],
+                metadata={"uri": chunk["uri"]},
+            )
+            for i, chunk in enumerate(chunks)
+        ]
