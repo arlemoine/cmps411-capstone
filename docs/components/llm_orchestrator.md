@@ -19,38 +19,25 @@ The LLM Orchestrator is the brain of the system. It receives queries from the Ch
 
 ## Setup
 
-1. **Navigate to component**
+For general project setup (Docker, containers, environment), see `docs/setup.md`.
 
-   ```bash
-   cd llm-orchestrator
-   ```
+The orchestrator's environment variables are defined in `infra/docker/.env` (template: `.env.example`). Key variables this component reads:
 
-2. **Create .env file**
+| Variable | Purpose | Notes |
+| --- | --- | --- |
+| `API_KEY` | Auth token for API access | Any string in local dev |
+| `DEV_MODE` | Set `true` to bypass auth entirely | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
+| `AWS_REGION` | AWS region | Default: `us-east-1` |
+| `BEDROCK_MODEL_ID` | Claude model ID | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`) |
+| `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | Get from RAG team |
+| `MCP_SERVER_URL` | MCP server endpoint | Set by docker-compose to `http://mcp-server:8000` |
+| `FRONTEND_URL` | Optional extra CORS origin | Added to the allow-list alongside localhost ports |
 
-   ```bash
-   API_KEY=dev-secret-key          # Required for auth (any string works in local dev)
-   DEV_MODE=true                   # Set true to bypass API key auth entirely (local dev only)
-   AWS_REGION=us-east-1
-   BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-6  # Cross-region prefix required
-   BEDROCK_KB_ID=<get-from-rag-team>
-   MCP_SERVER_URL=http://mcp-server:8000
-   ```
-
-3. **Start via Docker** (from infra/docker/)
-
-   ```bash
-   docker compose up llm-orchestrator
-   ```
-
-4. **Verify service is running**
-
-   ```bash
-   curl http://localhost:8080/health
-   ```
+Verify it's running: `curl http://localhost:8080/health`
 
 ## Development
 
-### Project Structure
+### Component Structure
 
 ```text
 llm-orchestrator/
@@ -63,7 +50,7 @@ llm-orchestrator/
 │   ├── models.py               # Pydantic request/response models
 │   ├── conversation_manager.py # In-memory conversation store
 │   └── services/
-│       ├── bedrock_service.py  # Claude invocation via Bedrock
+│       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
 │       ├── mcp_service.py      # Stub — MCP integration upcoming
 │       └── query_router.py     # Stub — query routing upcoming
@@ -81,40 +68,84 @@ llm-orchestrator/
         └── test_query.py
 ```
 
-### Current Implementation
+### Request Flow
 
-What's working and where to find it:
+How a query moves through the code (`POST /api/query`):
 
-- **`bedrock_service.py`** — Invokes Claude via `bedrock-runtime.invoke_model()`
-- **`rag_service.py`** — Retrieves from Bedrock KB via `bedrock-agent-runtime.retrieve()`, generates presigned S3 URLs (1-hour expiry) for citation links
-- **`conversation_manager.py`** — In-memory store; 1-hour TTL, max 10 messages per conversation, auto-cleanup every 15 min. State is lost on container restart.
-- **`mcp_service.py`** — Stub, not yet wired
-- **`query_router.py`** — Stub, not yet wired
+1. **`main.py:query_endpoint`** — auth check, rate limit, validate conversation_id format
+2. **`conversation_manager`** — get or create conversation, append user message
+3. **`rag_service.query()`** — orchestrates retrieval and generation:
+   - `_retrieve(query)` → calls `bedrock-agent-runtime.retrieve()` on the Knowledge Base
+   - `_build_context_block(chunks)` → formats numbered chunks `[1] text...`
+   - Appends context to the **user message** (not the system prompt)
+   - Calls `bedrock_service.invoke(system_prompt, messages)` with full conversation history
+4. **`bedrock_service.invoke()`** — calls the Bedrock **Converse API** (`client.converse()`)
+5. **`rag_service._build_sources()`** — builds `Source` objects with presigned S3 URLs
+6. **Back in `main.py`** — sets `conversation_id` on the response, saves assistant message to conversation store
 
-**Conversation ID format:** must match `^conv_[a-z0-9]{12}$`
+The system prompt is defined in `rag_service.py` (`_SYSTEM_PROMPT`), not in `main.py`. It instructs Claude to cite sources inline using `[1]`, `[2]`, etc.
 
-**Rate limit:** 20 requests/minute per API key (enforced in `main.py`)
+### Service Wiring
 
-### Core Logic: Query Routing
+Services are created during app startup (lifespan) and stored on `app.state`:
 
-The main orchestration challenge is deciding how to route queries:
+```python
+# In lifespan():
+bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
+app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
+```
 
-**Query types:**
+Endpoints access services via `request.app.state.rag_service`. When adding a new service (e.g. MCP), follow this same pattern: create in lifespan, attach to `app.state`, access from endpoints.
 
-1. **Document-only:** "What are the treatment guidelines for diabetes?"
-   - Route to: RAG (Bedrock Knowledge Base)
+If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is set to `None` and the query endpoint returns 503.
 
-2. **Data-only:** "What is patient 123's current blood pressure?"
-   - Route to: MCP tools
+### Code Conventions
 
-3. **Hybrid:** "Does patient 123 meet the criteria in the diabetes protocol?"
-   - Route to: Both RAG and MCP, combine results
+- **Section comments** — `# ── Section Name ──────` separators for visual structure in source files
+- **Module docstrings** — every `.py` file has a top-level docstring explaining its purpose
+- **Models in `models.py`** — all Pydantic request/response models are centralized, not inline in route handlers
+- **Typed exceptions** — services raise domain-specific errors (`BedrockServiceError`, `RAGServiceError`); endpoints catch and map to HTTP status codes
+- **Logger namespacing** — `logging.getLogger("orchestrator.submodule")` (e.g. `orchestrator.bedrock`, `orchestrator.rag`)
+- **Async wrapping** — all synchronous boto3 calls use `asyncio.to_thread()` so they don't block the event loop. New service code should follow this pattern.
 
-**Routing strategies:**
+### Error Handling
 
-- Rule-based: Keyword detection (simple, fast)
-- LLM-based: Use Claude to classify intent (flexible, slower)
-- Hybrid: LLM decides which tools to use (recommended)
+| Error | Source | HTTP Status |
+| --- | --- | --- |
+| `BedrockServiceError` | `bedrock_service.py` | 502 (upstream error) |
+| `RAGServiceError` | `rag_service.py` | (not yet caught at endpoint level) |
+| `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found) |
+| Pydantic validation failure | FastAPI / `models.py` | 400 (custom handler converts 422 → 400) |
+| Missing or invalid API key | `main.py:require_api_key` | 401 |
+| Rate limit exceeded | slowapi | 429 |
+| `rag_service is None` | `main.py` | 503 (service not configured) |
+
+### Testing
+
+Tests run inside the Docker container (pytest is not installed on the host):
+
+```bash
+docker exec capstone-orchestrator python -m pytest --tb=short -q
+```
+
+**Test fixtures** (`tests/conftest.py`):
+
+- **`client`** — FastAPI `TestClient` with `DEV_MODE=true` (auth bypassed). Use for all non-auth tests.
+- **`auth_client`** — `TestClient` with `DEV_MODE` disabled and a freshly generated `API_KEY`. Has `c.test_api_key` attribute. Use for auth-specific tests.
+
+**Dependency injection for mocking**: Services accept optional `client` params so tests can inject mock boto3 clients without patching:
+
+```python
+# Production: creates real boto3 client
+svc = BedrockService(region="us-east-1", model_id="us.anthropic.claude-sonnet-4-6")
+
+# Test: inject a mock
+svc = BedrockService(region="us-east-1", model_id="test", client=mock_bedrock_client)
+```
+
+`RAGService` accepts both `client` (for bedrock-agent-runtime) and `s3_client` (for presigned URLs).
+
+**Test organization**: Unit tests mock service dependencies; integration tests use the full FastAPI app via `TestClient`.
 
 ### API Contract
 
@@ -136,12 +167,12 @@ Planned work for upcoming phases (not yet finalized):
 A: Add to requirements.txt and notify Infra lead for container rebuild.
 
 **Q: How do I test without AWS credentials?**
-A: Mock boto3 clients in tests:
+A: Inject mock clients via the constructor params rather than patching:
 
 ```python
-@mock_aws
-def test_bedrock_query():
-    # Test logic with mocked AWS
+mock_client = MagicMock()
+mock_client.converse.return_value = {"output": {"message": {"content": [{"text": "response"}]}}}
+svc = BedrockService(region="us-east-1", model_id="test", client=mock_client)
 ```
 
 **Q: How do I handle Bedrock rate limits?**
@@ -157,9 +188,6 @@ def call_bedrock(...):
 
 **Q: What if both RAG and MCP return no results?**
 A: Return a helpful message: "I couldn't find information about that. Please try rephrasing your question."
-
-**Q: How do I test integration with other components?**
-A: Start with mock responses, then test against real services once they're ready. Coordinate with Chat UI and MCP teams on API contracts.
 
 **Q: Where do logs go?**
 A: Local: stdout (view with `docker compose logs llm-orchestrator`). Production: AWS CloudWatch.
