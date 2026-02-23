@@ -29,7 +29,7 @@ The orchestrator's environment variables are defined in `infra/docker/.env` (tem
 | `DEV_MODE` | Set `true` to bypass auth entirely | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
 | `AWS_REGION` | AWS region | Default: `us-east-1` |
 | `BEDROCK_MODEL_ID` | Claude model ID | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`) |
-| `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | Get from RAG team |
+| `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | Get from AWS or ask in discord |
 | `MCP_SERVER_URL` | MCP server endpoint | Set by docker-compose to `http://mcp-server:8000` |
 | `FRONTEND_URL` | Optional extra CORS origin | Added to the allow-list alongside localhost ports |
 
