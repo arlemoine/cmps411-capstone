@@ -231,3 +231,59 @@ class TestRAGServiceQuery:
         result = await service.query("Query", [])
 
         assert result.sources[0].metadata.get("title") == ""
+
+
+class TestRAGServicePresignedUrls:
+
+    async def test_query_generates_presigned_url_in_metadata(self):
+        """query() adds a presigned HTTPS URL to each source's metadata."""
+        chunks = [{"text": "Content", "uri": "s3://my-bucket/my-doc.pdf"}]
+        mock_s3 = MagicMock()
+        mock_s3.generate_presigned_url.return_value = (
+            "https://my-bucket.s3.amazonaws.com/my-doc.pdf?X-Amz-Signature=abc"
+        )
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+            s3_client=mock_s3,
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].metadata["url"].startswith("https://")
+
+    async def test_query_url_is_empty_when_presign_fails(self):
+        """query() returns an empty url string when generate_presigned_url raises."""
+        chunks = [{"text": "Content", "uri": "s3://my-bucket/my-doc.pdf"}]
+        mock_s3 = MagicMock()
+        mock_s3.generate_presigned_url.side_effect = Exception("Access denied")
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+            s3_client=mock_s3,
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].metadata["url"] == ""
+
+    async def test_query_url_is_empty_when_uri_is_blank(self):
+        """query() skips presigning and returns empty url when uri is blank."""
+        chunks = [{"text": "Content", "uri": ""}]
+        mock_s3 = MagicMock()
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+            s3_client=mock_s3,
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].metadata["url"] == ""
+        mock_s3.generate_presigned_url.assert_not_called()
