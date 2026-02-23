@@ -114,8 +114,10 @@ DATABASE_SECRET_NAME=healthcare/rds/credentials
 
 ### LLM Orchestrator (.env)
 ```bash
+API_KEY=dev-secret-key          # Required for auth (any string works in local dev)
+DEV_MODE=true                   # Set true to bypass auth entirely (local dev only)
 AWS_REGION=us-east-1
-BEDROCK_MODEL_ID=anthropic.claude-3-5-sonnet-20240620-v1:0
+BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-6  # Cross-region prefix required
 BEDROCK_KB_ID=<your-kb-id>
 MCP_SERVER_URL=http://mcp-server:8000
 ```

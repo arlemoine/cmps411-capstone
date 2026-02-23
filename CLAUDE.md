@@ -54,7 +54,7 @@ The system allows healthcare professionals to ask questions that are answered us
 The project uses Docker for local development with containerized services:
 - MCP Server (Python)
 - LLM Orchestrator (Python)
-- Chat UI (React/Nginx)
+- Chat UI (React/Vite)
 - Database (PostgreSQL)
 
 All services communicate via Docker bridge network. Infrastructure setup is managed by the Infra lead.
@@ -73,24 +73,57 @@ See `docs/tools/docker.md` for complete Docker reference.
 - Infra lead updates requirements and rebuilds containers
 - Never commit changes made inside containers
 
+## Common Workflows
+
+### Version Control: Azure DevOps
+
+This repo is on **Azure DevOps — never use `gh`** (GitHub CLI). ADO coordinates:
+
+- Org: `https://dev.azure.com/selu-capstone` | Project: `Spring26` | Repo: `spring_2026_capstone`
+
+**Get PR details:**
+
+```bash
+az repos pr show --id <PR_ID> --org https://dev.azure.com/selu-capstone
+```
+
+**Get PR comment threads:**
+
+```bash
+az devops invoke --area git --resource pullRequestThreads \
+  --route-parameters project=Spring26 repositoryId=spring_2026_capstone pullRequestId=<PR_ID> \
+  --org https://dev.azure.com/selu-capstone --api-version 7.1 --http-method GET
+```
+
+Note: `az repos pr comment` does not exist in this CLI version. `az rest` requires extra auth flags and is unreliable — use `az devops invoke` above.
+
+### Running Tests (Python Services)
+
+pytest is not installed on the host. Run tests inside the service's Docker container:
+
+```bash
+docker exec <container-name> python -m pytest --tb=short -q
+```
+
+Container must be running (`docker ps` to check). Start with `docker compose up -d` from `infra/docker/` if needed. Container names follow the pattern `capstone-<service>` (e.g. `capstone-mcp-server`).
+
 ## Project Structure
 
 The repository is organized by system component (aligned with Jira epics):
 
-```
+```text
 .
+├── .pipelines/           # Azure DevOps CI/CD pipeline definitions
 ├── chat-ui/              # Frontend Chat Interface (Epic 1)
 ├── llm-orchestrator/     # LLM Orchestrator (Epic 3)
 ├── mcp-server/           # MCP Server and Database Setup (Epic 4)
-├── rag-pipeline/         # RAG / Knowledge Base Setup (Epic 6)
 ├── infra/                # AWS Infrastructure and Deployment (Epic 2)
 │   ├── docker/
 │   │   └── docker-compose.yml  # Local development environment
-│   ├── terraform/        # Infrastructure as Code (planned)
-│   └── github/
-│       └── workflows/    # CI/CD pipelines (planned)
+│   └── terraform/        # Infrastructure as Code (planned)
 ├── docs/                 # Documentation
 │   ├── setup.md                 # Getting started guide
+│   ├── api_specification.md     # LLM Orchestrator API reference
 │   ├── components/              # Per-component documentation
 │   │   ├── chat_ui.md
 │   │   ├── llm_orchestrator.md
@@ -108,21 +141,10 @@ The repository is organized by system component (aligned with Jira epics):
 
 **Note**: Component folders contain only code. Documentation is centralized in `docs/`.
 
-## Development Phases
-
-The project follows a phased approach (see `docs/playbook_milestones.md` for details):
-
-1. **RAG Foundation**: Set up S3, Bedrock KB, document ingestion, semantic search
-2. **Chat UI**: Build React + TypeScript chat interface from scratch, deploy to ECS
-3. **MCP Server**: Build Python server with database query functions
-4. **MCP Protocol Integration**: Wrap DB functions as MCP tools with schemas
-5. **RAG + MCP Integration**: Combine document and database queries
-6. **Hardening**: Scaling, observability, deployment polish
-
 ## Team Roles
 
 - **Infra**: Environment design and maintenance (Adriean Lemoine)
-- **Frontend**: React + TypeScript chat UI development (Paul)
+- **Frontend**: React + TypeScript chat UI development (Paul + Hunter)
 - **Orchestrator**: LLM routing and Bedrock API integration (Adam)
 - **MCP**: Database tool implementation and MCP server (Sebastian)
 - **RAG**: Document ingestion and retrieval tuning (Hunter)
@@ -161,7 +183,7 @@ The project is organized into 6 Jira epics that represent parallel workstreams:
 5. **DSS Team / External Dependencies** - Coordination with external teams and systems
 6. **RAG / Knowledge Base Setup** - S3, Bedrock Knowledge Base, document ingestion, embeddings
 
-These epics complement the linear development phases outlined above by showing how work is organized across the team.
+These epics organize the parallel development focuses by showing how work is divided across the team.
 
 ## MCP Tools (Planned)
 
@@ -186,6 +208,10 @@ Each tool:
 **Getting Started:**
 - `docs/setup.md`: Complete setup guide for local development
 
+**API Reference:**
+
+- `docs/api_specification.md`: LLM Orchestrator API reference — endpoints, auth, rate limiting, request/response formats
+
 **Component Documentation:**
 - `docs/components/chat_ui.md`: React frontend development
 - `docs/components/llm_orchestrator.md`: Query routing and Bedrock integration
@@ -202,7 +228,7 @@ Each tool:
 
 ## Important Notes
 
-- This is an early-stage project with skeleton infrastructure
+- The project is under active development — check each component's doc in `docs/components/` for current implementation status
 - Focus is on AWS serverless architecture (Fargate, Lambda, Bedrock)
 - Component documentation is in `docs/components/` - one file per component with General, Setup, Development, and Q&A sections
 - Infrastructure setup (Docker, AWS resources) is managed by the Infra lead
