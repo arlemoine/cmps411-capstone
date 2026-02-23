@@ -71,13 +71,9 @@ export async function sendQuery(query: string) {
 - Loading indicators
 - Error handling
 
-### Coordinate with LLM Orchestrator Team
+### LLM Orchestrator API
 
-You need to define the API contract:
-- **Request format:** `POST /api/query` with `{"query": "..."}"`
-- **Response format:** `{"response": "...", "sources": [...]}`
-- **Error format:** `{"error": "..."}`
-- **Streaming support:** Will responses stream or return all at once?
+The API contract is defined in `docs/api_specification.md` — see it for endpoints, authentication, request/response schemas, and curl examples.
 
 ### Environment Variables
 
