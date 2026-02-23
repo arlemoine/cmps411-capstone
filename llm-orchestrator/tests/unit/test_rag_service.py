@@ -10,7 +10,7 @@ from botocore.exceptions import ClientError
 
 from models import QueryResponse
 from services.bedrock_service import BedrockServiceError
-from services.rag_service import RAGService
+from services.rag_service import RAGService, RAGServiceError
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -171,8 +171,8 @@ class TestRAGServiceQuery:
         assert isinstance(result, QueryResponse)
         assert result.sources == []
 
-    async def test_query_raises_on_retrieve_error(self):
-        """query() propagates errors from the Knowledge Base retrieve call."""
+    async def test_query_raises_rag_service_error_on_retrieve_failure(self):
+        """query() wraps KB ClientError in RAGServiceError (consistent error handling)."""
         mock_client = MagicMock()
         mock_client.retrieve.side_effect = ClientError(
             {"Error": {"Code": "ResourceNotFoundException", "Message": "KB not found"}},
@@ -182,6 +182,41 @@ class TestRAGServiceQuery:
             bedrock_service=make_mock_bedrock(),
             region="us-east-1",
             kb_id="kb-bad",
+            client=mock_client,
+        )
+
+        with pytest.raises(RAGServiceError):
+            await service.query("What is diabetes?", [])
+
+    async def test_query_raises_on_bedrock_failure_after_retrieve(self):
+        """query() propagates BedrockServiceError when Bedrock fails after KB retrieval."""
+        mock_bedrock = AsyncMock()
+        mock_bedrock.invoke.side_effect = BedrockServiceError("Model unavailable")
+        service = RAGService(
+            bedrock_service=mock_bedrock,
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(),
+        )
+
+        with pytest.raises(BedrockServiceError):
+            await service.query("What is diabetes?", [])
+
+    async def test_query_raises_on_malformed_kb_response(self):
+        """query() raises when a KB result is missing the expected 'text' field."""
+        mock_client = MagicMock()
+        mock_client.retrieve.return_value = {
+            "retrievalResults": [
+                {
+                    "content": {},  # missing 'text' key
+                    "location": {"s3Location": {"uri": "s3://bucket/doc.pdf"}},
+                }
+            ]
+        }
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
             client=mock_client,
         )
 

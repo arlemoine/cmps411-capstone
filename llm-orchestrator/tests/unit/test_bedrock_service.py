@@ -5,7 +5,8 @@ They will fail until src/services/bedrock_service.py is implemented.
 """
 
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from services.bedrock_service import BedrockService, BedrockServiceError
@@ -119,6 +120,18 @@ class TestBedrockServiceInvoke:
 
         with pytest.raises(BedrockServiceError):
             await service.invoke("System.", [{"role": "user", "content": "Hello"}])
+
+    def test_default_client_uses_timeout_config(self):
+        """BedrockService creates its boto3 client with connect and read timeouts."""
+        with patch("services.bedrock_service.boto3.client") as mock_boto:
+            mock_boto.return_value = MagicMock()
+            BedrockService(region="us-east-1", model_id="test-model")
+
+        call_kwargs = mock_boto.call_args.kwargs
+        cfg = call_kwargs.get("config")
+        assert cfg is not None, "Expected a botocore Config to be passed to boto3.client"
+        assert cfg.connect_timeout == 5
+        assert cfg.read_timeout == 60
 
     async def test_invoke_strips_sources_from_history_messages(self):
         """invoke() ignores 'sources' keys in history — Bedrock only needs role+content."""
