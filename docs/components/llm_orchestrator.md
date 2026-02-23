@@ -225,3 +225,66 @@ A: Start with mock responses, then test against real services once they're ready
 **Q: Where do logs go?**
 A: Local: stdout (view with `docker compose logs llm-orchestrator`)
 Production: AWS CloudWatch
+
+---
+
+## Future Enhancement: Permanent Document URLs (CloudFront)
+
+Currently, source citations include a `url` field populated with a **presigned S3 URL** valid
+for 1 hour. This is Option 1 — it works today with no extra infrastructure, but the URL
+expires and cannot be bookmarked.
+
+**Option 2** (recommended for production) is to serve RAG documents through a **CloudFront
+distribution**, giving each document a permanent, cacheable HTTPS URL.
+
+### Why CloudFront?
+
+- URLs never expire — no need to regenerate on every query
+- Faster delivery via CDN edge caching
+- Can restrict access with CloudFront signed URLs/cookies if needed
+- Simpler frontend: URL is stable and can be bookmarked or shared
+
+### How to implement
+
+1. Create a CloudFront distribution pointing at the RAG documents S3 bucket with an OAC
+   (Origin Access Control) so only CloudFront can read from the bucket directly.
+
+2. Add the distribution base URL to the environment:
+   ```
+   CLOUDFRONT_BASE_URL=https://<distribution-id>.cloudfront.net
+   ```
+
+3. In `RAGService.__init__`, replace the S3 client with a `cloudfront_base_url` string param:
+   ```python
+   def __init__(self, ..., cloudfront_base_url: str | None = None) -> None:
+       ...
+       self._cloudfront_base_url = cloudfront_base_url
+   ```
+
+4. Replace `_presign()` with `_document_url()`:
+   ```python
+   def _document_url(self, s3_uri: str) -> str:
+       if not s3_uri or not self._cloudfront_base_url:
+           return ""
+       key = s3_uri.removeprefix("s3://").partition("/")[2]
+       return f"{self._cloudfront_base_url}/{key}"
+   ```
+
+5. In `src/main.py` lifespan startup, pass the env var:
+   ```python
+   app.state.rag_service = RAGService(
+       bedrock_svc,
+       region=aws_region,
+       kb_id=bedrock_kb_id,
+       cloudfront_base_url=os.getenv("CLOUDFRONT_BASE_URL"),
+   )
+   ```
+
+6. Remove the S3 client — no boto3 call needed at query time. The orchestrator IAM role
+   no longer needs `s3:GetObject` on the docs bucket (CloudFront handles that).
+
+### IAM notes
+
+- CloudFront distribution: add OAC with `s3:GetObject` permission on the docs bucket
+- Orchestrator task role: remove `s3:GetObject` from docs bucket (no longer needed)
+- Orchestrator task role: keep `bedrock:*` and `bedrock-agent-runtime:*` permissions
