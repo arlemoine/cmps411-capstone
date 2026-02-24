@@ -142,21 +142,10 @@ Content-Type: application/json
   "sources": [
     {
       "citation": "[1]",
-      "type": "mcp",
-      "description": "Patient Labs Database Query",
-      "metadata": {
-        "tool": "patient_labs",
-        "query_date": "2024-01-15"
-      }
-    },
-    {
-      "citation": "[2]",
       "type": "rag",
-      "description": "Clinical Guidelines for Hypertension Management 2024",
-      "metadata": {
-        "document_id": "doc_hypertension_2024",
-        "page": 12
-      }
+      "title": "Clinical Guidelines For Hypertension Management 2024",
+      "uri": "s3://my-bucket/docs/clinical_guidelines_hypertension_2024.pdf",
+      "url": "https://presigned-s3-url..."
     }
   ]
 }
@@ -225,12 +214,10 @@ X-API-Key: your-api-key-here
       "sources": [
         {
           "citation": "[1]",
-          "type": "mcp",
-          "description": "Patient Labs Query",
-          "metadata": {
-            "tool": "patient_labs",
-            "query_date": "2024-01-15"
-          }
+          "type": "rag",
+          "title": "Hypertension Management Protocol",
+          "uri": "s3://my-bucket/docs/hypertension_management_protocol.pdf",
+          "url": "https://presigned-s3-url..."
         }
       ]
     },
@@ -244,12 +231,10 @@ X-API-Key: your-api-key-here
       "sources": [
         {
           "citation": "[1]",
-          "type": "mcp",
-          "description": "Patient Labs Query",
-          "metadata": {
-            "tool": "patient_labs",
-            "query_date": "2024-01-15"
-          }
+          "type": "rag",
+          "title": "Lipid Management Guidelines",
+          "uri": "s3://my-bucket/docs/lipid_management_guidelines.pdf",
+          "url": "https://presigned-s3-url..."
         }
       ]
     }
@@ -288,13 +273,12 @@ X-API-Key: your-api-key-here
 2. Orchestrator Processing:
    a. Auto-generate conversation_id if not provided
    b. Retrieve conversation history (last 10 messages)
-   c. Determine if RAG, MCP, or both are needed
-   d. If RAG: Query Bedrock Knowledge Base for document chunks
-   e. If MCP: Call appropriate MCP tools for structured data
-   f. Build prompt with conversation history + RAG results + MCP results
-   g. Call Bedrock Claude API
-   h. Extract citations from response
-   i. Store conversation turn in memory
+   c. [Phase 1: RAG only] Query Bedrock Knowledge Base for document chunks
+      [Future: routing to MCP or hybrid once Epic 4 MCP server is integrated]
+   d. Build prompt with conversation history + RAG results
+   e. Call Bedrock Claude API
+   f. Extract citations from response
+   g. Store conversation turn in memory
 
 3. Orchestrator → Frontend Response
    {
@@ -324,8 +308,9 @@ export interface QueryRequest {
 export interface Source {
   citation: string;
   type: 'rag' | 'mcp';
-  description: string;
-  metadata: Record<string, any>;
+  title: string;
+  uri: string;
+  url: string;
 }
 
 export interface QueryResponse {
@@ -473,7 +458,7 @@ export function ChatInterface() {
               <div className="sources">
                 <strong>Sources:</strong>
                 {msg.sources.map((source, i) => (
-                  <span key={i} className="source" title={source.description}>
+                  <span key={i} className="source" title={source.title}>
                     {source.citation} ({source.type})
                   </span>
                 ))}
@@ -612,8 +597,9 @@ class QueryRequest(BaseModel):
 class Source(BaseModel):
     citation: str
     type: str  # "rag" or "mcp"
-    description: str
-    metadata: dict
+    title: str
+    uri: str
+    url: str
 
 class QueryResponse(BaseModel):
     conversation_id: str
@@ -727,37 +713,19 @@ async def get_conversation(request: Request, conversation_id: str, api_key: None
     except ValueError:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-def _build_sources(rag_results, mcp_results) -> List[Source]:
-    """Convert RAG and MCP results into source citations"""
+def _build_sources(rag_results) -> List[Source]:
+    """Convert RAG results into source citations.
+    MCP sources will be added here once Epic 4 MCP integration is complete.
+    """
     sources = []
-    citation_num = 1
-
-    # Add MCP sources
-    for result in mcp_results:
+    for i, result in enumerate(rag_results):
         sources.append(Source(
-            citation=f"[{citation_num}]",
-            type="mcp",
-            description=result.get("description", "Database Query"),
-            metadata={
-                "tool": result.get("tool_name"),
-                "query_date": datetime.utcnow().isoformat()
-            }
-        ))
-        citation_num += 1
-
-    # Add RAG sources
-    for result in rag_results:
-        sources.append(Source(
-            citation=f"[{citation_num}]",
+            citation=f"[{i + 1}]",
             type="rag",
-            description=result.get("document_name", "Clinical Document"),
-            metadata={
-                "document_id": result.get("document_id"),
-                "page": result.get("page_number")
-            }
+            title=result.get("title", ""),
+            uri=result.get("uri", ""),
+            url=result.get("url", ""),
         ))
-        citation_num += 1
-
     return sources
 ```
 

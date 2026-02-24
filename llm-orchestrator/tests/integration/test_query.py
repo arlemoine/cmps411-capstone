@@ -21,8 +21,9 @@ def mock_rag():
     source = Source(
         citation="[1]",
         type="rag",
-        description="Diabetes is a chronic metabolic condition.",
-        metadata={"uri": "s3://bucket/doc.pdf"},
+        title="Doc",
+        uri="s3://bucket/doc.pdf",
+        url="",
     )
     mock = MagicMock()
     mock.query = AsyncMock(

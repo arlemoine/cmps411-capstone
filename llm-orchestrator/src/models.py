@@ -4,7 +4,7 @@ Centralized here so main.py stays focused on routing/middleware,
 and so services can import shared types without circular dependencies.
 """
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -31,8 +31,9 @@ class Source(BaseModel):
 
     citation: str = Field(..., pattern=r"^\[\d+\]$", examples=["[1]"])
     type: Literal["rag", "mcp"]
-    description: str
-    metadata: Dict[str, Any]
+    title: str
+    uri: str
+    url: str
 
 
 class Message(BaseModel):

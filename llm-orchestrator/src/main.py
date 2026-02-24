@@ -166,7 +166,7 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """Convert Pydantic's 422 validation errors to 400 to match the API spec."""
     errors = exc.errors()
-    
+
     error_details = [
         {
             "field": ".".join(str(loc) for loc in err.get("loc", [])),
@@ -174,10 +174,19 @@ async def validation_exception_handler(
         }
         for err in errors
     ]
-    
+
     return JSONResponse(
         status_code=400,
-        content={"error": "Validation failed", "details": error_details}
+        content={"error": "Validation failed", "details": error_details},
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONResponse:
+    """Map HTTPException to the spec's {"error": "..."} response shape."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.detail},
     )
 
 # ── Auth Dependency ───────────────────────────────────────────────
@@ -239,12 +248,6 @@ async def query_endpoint(
         raise HTTPException(status_code=503, detail="Query service is not configured")
 
     conv_id = body.conversation_id or conversation_manager.create_conversation()
-
-    if body.conversation_id and not _CONV_ID_RE.match(body.conversation_id):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>",
-        )
 
     try:
         history = conversation_manager.get_history(conv_id)

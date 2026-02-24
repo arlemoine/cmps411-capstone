@@ -56,8 +56,9 @@ class TestSource:
         source = Source(
             citation="[1]",
             type="rag",
-            description="Clinical guidelines document",
-            metadata={"document_id": "doc_123"},
+            title="Clinical Guidelines Document",
+            uri="s3://bucket/clinical_guidelines_document.pdf",
+            url="https://presigned-url",
         )
         assert source.citation == "[1]"
         assert source.type == "rag"
@@ -66,19 +67,20 @@ class TestSource:
         source = Source(
             citation="[2]",
             type="mcp",
-            description="Patient record lookup",
-            metadata={"tool": "get_patient_labs"},
+            title="Patient Labs",
+            uri="",
+            url="",
         )
         assert source.type == "mcp"
 
     def test_invalid_citation_no_brackets_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="1", type="rag", description="test", metadata={})
+            Source(citation="1", type="rag", title="test", uri="", url="")
 
     def test_invalid_citation_nonnumeric_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="[abc]", type="rag", description="test", metadata={})
+            Source(citation="[abc]", type="rag", title="test", uri="", url="")
 
     def test_invalid_source_type_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="[1]", type="database", description="test", metadata={})
+            Source(citation="[1]", type="database", title="test", uri="", url="")
