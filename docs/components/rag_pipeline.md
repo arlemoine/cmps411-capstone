@@ -20,6 +20,27 @@ The RAG (Retrieval-Augmented Generation) pipeline ingests clinical documents int
 Documents → S3 → Bedrock KB → Chunking → Titan Embeddings → Vector Store
 ```
 
+## Knowledge Base (Current Setup)
+
+- Knowledge Base Name: capstone-dev-knowledge-base
+- Embedding Model: Titan Text Embeddings v2
+- Vector Store: Amazon OpenSearch Serverless
+- Vector Dimensions: 1024
+- S3 Data Source: capstone-dev-kb-docs-387197481800
+
+## Creation Steps
+
+- Navigate to Amazon Bedrock → Knowledge Bases
+- Click "Create"
+- Choose "Connect to data source"
+- Select Amazon S3
+- Provide bucket name
+- Choose embedding model: Titan Text Embeddings v2
+- Choose vector store: Amazon OpenSearch Serverless
+- Configure chunking (default ~300 tokens)
+- Create Knowledge Base
+- Sync data source to ingest documents
+
 ## Setup
 
 Most setup is done by Infra lead. Your work focuses on document management and testing.
@@ -154,6 +175,26 @@ If results are poor:
 3. Add more relevant documents
 4. Refine query phrasing in LLM Orchestrator
 
+## Retrieval Test Results
+
+Query 1: “What are the signs of sepsis?”
+- No results returned.
+- Source details = 0.
+- Expected behavior (no sepsis document in KB).
+
+Query 2: “What is the diabetes treatment protocol?”
+- Successfully retrieved relevant chunk.
+- Generated accurate grounded response.
+- Source chunk correctly referenced diabetes_management_protocol.md.
+
+Query 3: “What medications should not be mixed?”
+- Retrieved medication allergy protocol.
+- No explicit interaction list found.
+- Model correctly stated insufficient information.
+
+Conclusion:
+Retrieval pipeline is functioning correctly with grounded responses. Quality depends on available documents.
+
 ### Monitoring Ingestion
 
 ```python
@@ -170,6 +211,11 @@ response = bedrock.get_data_source(
 print(f"Status: {response['dataSource']['status']}")
 print(f"Last sync: {response['dataSource']['updatedAt']}")
 ```
+### Embedding Model Options (Titan)
+
+- Titan Text Embeddings v2 (currently used)
+- Titan Text Embeddings v1 (older, not used)
+- Titan Multimodal (Multimedia, not used)
 
 ### Chunking Strategy
 
@@ -233,3 +279,41 @@ A: Yes. Delete from S3 and re-sync. KB will update automatically.
 
 **Q: How do I know if a document was ingested successfully?**
 A: Use monitor_ingestion.py script or check AWS Console for sync status.
+
+## Costs & Pricing
+
+## 1. Ingestion Costs
+
+Ingestion involves:
+- Parsing documents
+- Chunking
+- Generating embeddings
+
+Costs are based on:
+- Embedding model pricing (Titan Text Embeddings v2)
+- Number of tokens processed
+- OpenSearch Serverless storage usage
+
+Pricing reference:
+https://aws.amazon.com/bedrock/pricing/
+
+## 2. Query Costs
+
+Querying the Knowledge Base involves:
+- Retrieve API call (vector search)
+- Optional Generate step (LLM response generation)
+
+Costs include:
+- Retrieval request pricing
+- LLM inference pricing (e.g., Claude Sonnet 4.5)
+- Token usage (input + output tokens)
+
+## 3. Storage Costs
+
+- OpenSearch Serverless storage charges
+- S3 storage charges
+
+## Cost Considerations
+- Larger chunk sizes increase embedding cost
+- More frequent sync increases ingestion cost
+- Larger LLM models (e.g., Opus vs Sonnet) increase query cost
