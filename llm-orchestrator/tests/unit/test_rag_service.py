@@ -94,7 +94,7 @@ class TestRAGServiceQuery:
 
         assert len(result.sources) == 1
         assert result.sources[0].type == "rag"
-        assert result.sources[0].description == "Clinical info about diabetes"
+        assert result.sources[0].title == "File"
 
     async def test_query_numbers_citations_sequentially(self):
         """query() assigns [1], [2], [3]... citations to chunks in order."""
@@ -223,8 +223,8 @@ class TestRAGServiceQuery:
         with pytest.raises(Exception):
             await service.query("What is diabetes?", [])
 
-    async def test_query_stores_source_uri_in_metadata(self):
-        """query() stores the S3 URI in the source metadata dict."""
+    async def test_query_stores_source_uri(self):
+        """query() stores the S3 URI directly on the source."""
         chunks = [{"text": "Some content", "uri": "s3://my-bucket/my-doc.pdf"}]
         service = RAGService(
             bedrock_service=make_mock_bedrock(),
@@ -235,10 +235,10 @@ class TestRAGServiceQuery:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata.get("uri") == "s3://my-bucket/my-doc.pdf"
+        assert result.sources[0].uri == "s3://my-bucket/my-doc.pdf"
 
     async def test_query_derives_title_from_uri(self):
-        """query() adds a human-readable title to metadata by parsing the filename."""
+        """query() sets a human-readable title by parsing the filename."""
         chunks = [
             {"text": "Content", "uri": "s3://bucket/docs/diabetes_management_protocol.md"},
         ]
@@ -251,7 +251,7 @@ class TestRAGServiceQuery:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata.get("title") == "Diabetes Management Protocol"
+        assert result.sources[0].title == "Diabetes Management Protocol"
 
     async def test_query_title_handles_missing_uri(self):
         """query() produces an empty title gracefully when the URI is blank."""
@@ -265,13 +265,13 @@ class TestRAGServiceQuery:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata.get("title") == ""
+        assert result.sources[0].title == ""
 
 
 class TestRAGServicePresignedUrls:
 
-    async def test_query_generates_presigned_url_in_metadata(self):
-        """query() adds a presigned HTTPS URL to each source's metadata."""
+    async def test_query_generates_presigned_url(self):
+        """query() sets a presigned HTTPS URL on each source."""
         chunks = [{"text": "Content", "uri": "s3://my-bucket/my-doc.pdf"}]
         mock_s3 = MagicMock()
         mock_s3.generate_presigned_url.return_value = (
@@ -287,7 +287,7 @@ class TestRAGServicePresignedUrls:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata["url"].startswith("https://")
+        assert result.sources[0].url.startswith("https://")
 
     async def test_query_url_is_empty_when_presign_fails(self):
         """query() returns an empty url string when generate_presigned_url raises."""
@@ -304,7 +304,7 @@ class TestRAGServicePresignedUrls:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata["url"] == ""
+        assert result.sources[0].url == ""
 
     async def test_query_url_is_empty_when_uri_is_blank(self):
         """query() skips presigning and returns empty url when uri is blank."""
@@ -320,5 +320,5 @@ class TestRAGServicePresignedUrls:
 
         result = await service.query("Query", [])
 
-        assert result.sources[0].metadata["url"] == ""
+        assert result.sources[0].url == ""
         mock_s3.generate_presigned_url.assert_not_called()

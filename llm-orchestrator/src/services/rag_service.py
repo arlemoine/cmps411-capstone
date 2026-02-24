@@ -115,12 +115,9 @@ class RAGService:
             Source(
                 citation=f"[{i + 1}]",
                 type="rag",
-                description=chunk["text"],
-                metadata={
-                    "uri": chunk["uri"],
-                    "title": _uri_to_title(chunk["uri"]),
-                    "url": self._presign(chunk["uri"]),
-                },
+                title=_uri_to_title(chunk["uri"]),
+                uri=chunk["uri"],
+                url=self._presign(chunk["uri"]),
             )
             for i, chunk in enumerate(chunks)
         ]

@@ -31,7 +31,7 @@ class TestGetConversation:
         assert data["messages"][0]["role"] == "user"
         assert data["messages"][0]["content"] == "Test question"
 
-    def test_404_response_has_detail_field(self, client):
-        """FastAPI wraps HTTPException messages in a 'detail' key."""
+    def test_404_response_has_error_field(self, client):
+        """Error responses use the spec's 'error' key."""
         data = client.get("/api/conversation/conv_abc123xyz012").json()
-        assert "detail" in data
+        assert "error" in data
