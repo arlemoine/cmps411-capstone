@@ -127,9 +127,13 @@ def _uri_to_title(uri: str) -> str:
     """Derive a human-readable document title from an S3 URI.
 
     s3://bucket/docs/diabetes_management_protocol.md → 'Diabetes Management Protocol'
+    s3://bucket/docs/HIPAA_compliance_guide.pdf      → 'HIPAA Compliance Guide'
+
+    Words that are already all-uppercase (acronyms) are preserved as-is.
     """
     if not uri:
         return ""
     filename = uri.rsplit("/", 1)[-1]
     name = filename.rsplit(".", 1)[0]
-    return name.replace("_", " ").title()
+    words = name.replace("_", " ").split()
+    return " ".join(word if word.isupper() else word.capitalize() for word in words)

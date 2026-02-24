@@ -458,7 +458,7 @@ export function ChatInterface() {
               <div className="sources">
                 <strong>Sources:</strong>
                 {msg.sources.map((source, i) => (
-                  <span key={i} className="source" title={source.description}>
+                  <span key={i} className="source" title={source.title}>
                     {source.citation} ({source.type})
                   </span>
                 ))}

@@ -253,6 +253,22 @@ class TestRAGServiceQuery:
 
         assert result.sources[0].title == "Diabetes Management Protocol"
 
+    async def test_query_title_preserves_acronyms(self):
+        """query() keeps all-uppercase words intact instead of lowercasing them."""
+        chunks = [
+            {"text": "Content", "uri": "s3://bucket/docs/HIPAA_compliance_guide.pdf"},
+        ]
+        service = RAGService(
+            bedrock_service=make_mock_bedrock(),
+            region="us-east-1",
+            kb_id="kb-123",
+            client=make_mock_kb_client(chunks),
+        )
+
+        result = await service.query("Query", [])
+
+        assert result.sources[0].title == "HIPAA Compliance Guide"
+
     async def test_query_title_handles_missing_uri(self):
         """query() produces an empty title gracefully when the URI is blank."""
         chunks = [{"text": "Content", "uri": ""}]
