@@ -13,8 +13,6 @@ function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [conversationId, setConversationId] = useState<string | undefined>(undefined)
   const [isLoading, setIsLoading] = useState(false)
-  //const [error, setError] = useState<string | null>(null)
-  //const [file, setFile] = useState<File | undefined>();
   const [preview, setPreview] = useState<string | ArrayBuffer | null>(null);
 
   const handleSend = async () => {
@@ -23,7 +21,7 @@ function App() {
       setMessages([...messages, { text: userMessage, sender: 'user' }])
       setMessage('')
       setIsLoading(true)
-      //setError(null)
+      
 
       try {
         const response = await sendQuery(userMessage, conversationId)
@@ -41,7 +39,7 @@ function App() {
         }])
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : 'Failed to get response'
-        //setError(errorMessage)
+    
         setMessages(prev => [...prev, {
           text: `Error: ${errorMessage}`,
           sender: 'ai'
@@ -57,7 +55,7 @@ function App() {
       files: FileList;
     }
 
-    //setFile(target.files[0]);
+    
     const file = new FileReader;
 
     file.onload = function() {

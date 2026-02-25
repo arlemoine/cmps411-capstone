@@ -29,7 +29,15 @@ export interface ErrorResponse {
 
 // ── Configuration ─────────────────────────────────────────────────
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ??
+  (() => {
+    if (import.meta.env.DEV) {
+      console.warn("VITE_API_BASE_URL not set, using http://localhost:8080 for development");
+      return "http://localhost:8080";
+    }
+    throw new Error("VITE_API_BASE_URL is required in production");
+  })();
 
 // ── API Functions ─────────────────────────────────────────────────
 
@@ -44,6 +52,17 @@ export async function sendQuery(
   query: string,
   conversationId?: string
 ): Promise<QueryResponse> {
+
+  const trimmedQuery = query.trim();
+  
+  if (!trimmedQuery) {
+    throw new Error('Query cannot be empty');
+  }
+  
+  if (trimmedQuery.length > 5000) {
+    throw new Error('Query exceeds maximum length of 5000 characters');
+  }
+
   const requestBody: QueryRequest = {
     query,
     ...(conversationId && { conversation_id: conversationId }),
@@ -58,17 +77,31 @@ export async function sendQuery(
   });
 
   if (!response.ok) {
-    // Parse error response
-    let errorMessage = `Request failed with status ${response.status}`;
-    try {
-      const errorData: ErrorResponse = await response.json();
-      errorMessage = errorData.error || errorMessage;
-    } catch {
-      // If error response isn't JSON, use status text
-      errorMessage = response.statusText || errorMessage;
+  let errorMessage = 'An error occurred while processing your request';
+  
+  try {
+    const errorData: ErrorResponse = await response.json();
+    
+    // Only show user-friendly error messages in production
+    if (import.meta.env.DEV) {
+      errorMessage = errorData.error || `Request failed with status ${response.status}`;
+    } else {
+      // In production, map to generic messages or use safe error codes
+      if (response.status >= 400 && response.status < 500) {
+        errorMessage = 'Invalid request. Please check your input and try again.';
+      } else if (response.status >= 500) {
+        errorMessage = 'Service temporarily unavailable. Please try again later.';
+      }
     }
-    throw new Error(errorMessage);
+  } catch {
+    // JSON parse failed - use generic message
+    if (import.meta.env.DEV) {
+      errorMessage = `Request failed with status ${response.status}`;
+    }
   }
+  
+  throw new Error(errorMessage);
+}
 
   const data: QueryResponse = await response.json();
   return data;
