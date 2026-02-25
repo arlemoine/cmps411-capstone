@@ -43,7 +43,6 @@ Verify it's running: `curl http://localhost:8080/health`
 llm-orchestrator/
 ├── Dockerfile
 ├── requirements.txt
-├── api_spec.yaml               # OpenAPI 3.0 spec
 ├── pytest.ini
 ├── src/
 │   ├── main.py                 # FastAPI app, lifespan startup, routes

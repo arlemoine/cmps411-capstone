@@ -90,6 +90,7 @@ GET /health
 ```
 
 **Response:**
+
 ```json
 {
   "status": "healthy",
@@ -116,12 +117,14 @@ POST /api/query
 ```
 
 **Request Headers:**
-```
+
+```text
 X-API-Key: your-api-key-here
 Content-Type: application/json
 ```
 
 **Request Body:**
+
 ```json
 {
   "query": "What is patient 12345's current blood pressure?",
@@ -135,6 +138,7 @@ Content-Type: application/json
 - `conversation_id` (optional): ID for multi-turn conversations. If omitted, a new ID is generated and returned. Generating a new conversation ID indicates the start of a new conversation. Subsequent queries with the same conversation ID will maintain context.
 
 **Response (Success):**
+
 ```json
 {
   "conversation_id": "conv_abc123xyz",
@@ -152,6 +156,7 @@ Content-Type: application/json
 ```
 
 **Response (No Results Found):**
+
 ```json
 {
   "conversation_id": "conv_abc123xyz",
@@ -161,6 +166,7 @@ Content-Type: application/json
 ```
 
 **Error Response:**
+
 ```json
 {
   "error": "Query text cannot be empty"
@@ -200,6 +206,7 @@ X-API-Key: your-api-key-here
 - `conversation_id` (required): The conversation to retrieve
 
 **Response (Success):**
+
 ```json
 {
   "conversation_id": "conv_abc123xyz",
@@ -244,6 +251,7 @@ X-API-Key: your-api-key-here
 ```
 
 **Error Response:**
+
 ```json
 {
   "error": "Conversation not found"
@@ -264,7 +272,7 @@ X-API-Key: your-api-key-here
 
 ### Typical Query Flow
 
-```
+```text
 1. Frontend → POST /api/query
    {
      "query": "Does patient 123 meet diabetes protocol criteria?"
@@ -493,7 +501,7 @@ export function ChatInterface() {
 
 ### Project Structure
 
-```
+```text
 llm-orchestrator/
 ├── src/
 │   ├── main.py                    # FastAPI entry point
@@ -522,6 +530,7 @@ slowapi>=0.1.9          # In-memory rate limiting
 ```
 
 **Key libraries:**
+
 - **FastAPI**: Web framework with async support
 - **boto3**: AWS SDK for Bedrock and Bedrock Knowledge Base
 - **httpx**: Async HTTP client for calling MCP server
