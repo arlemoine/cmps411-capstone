@@ -24,4 +24,4 @@ ENV PYTHONPATH=/app/src
 EXPOSE 8080
 
 # Run with --reload so file changes are picked up automatically during development
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
