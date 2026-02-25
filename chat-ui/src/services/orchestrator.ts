@@ -65,7 +65,7 @@ export async function sendQuery(
   }
 
   const requestBody: QueryRequest = {
-    query,
+    query: trimmedQuery,
     ...(conversationId && { conversation_id: conversationId }),
   };
 
