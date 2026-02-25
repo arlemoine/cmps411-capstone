@@ -50,7 +50,8 @@ const BASE_URL =
  */
 export async function sendQuery(
   query: string,
-  conversationId?: string
+  conversationId?: string,
+  timeoutMs: number = 60000
 ): Promise<QueryResponse> {
 
   const trimmedQuery = query.trim();
@@ -68,13 +69,22 @@ export async function sendQuery(
     ...(conversationId && { conversation_id: conversationId }),
   };
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
   const response = await fetch(`${BASE_URL}/api/query`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(requestBody),
+    mode: 'cors',
+    credentials: 'same-origin',
+    signal: controller.signal,
   });
+
+  clearTimeout(timeoutId);
 
   if (!response.ok) {
   let errorMessage = 'An error occurred while processing your request';
@@ -105,4 +115,14 @@ export async function sendQuery(
 
   const data: QueryResponse = await response.json();
   return data;
+} catch (error) {
+    clearTimeout(timeoutId);
+    
+    // Handle timeout specifically
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('Request timed out. The AI is taking longer than expected to respond. Please try again.');
+    }
+    
+    throw error;
+  }
 }
