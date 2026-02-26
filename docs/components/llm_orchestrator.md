@@ -35,6 +35,43 @@ The orchestrator's environment variables are defined in `infra/docker/.env` (tem
 
 Verify it's running: `curl http://localhost:8080/health`
 
+### AWS Credentials Configuration
+
+The orchestrator requires AWS credentials to access Bedrock services for RAG queries.
+
+#### Development Without AWS Access
+
+For frontend or MCP development, you can run the orchestrator without AWS credentials:
+
+1. Leave placeholder values in `.env` (e.g., `your_access_key_here`)
+2. The orchestrator will start normally and log: `"AWS credentials appear to be placeholder values"`
+3. `/api/query` will return 503 "Query service is not configured"
+4. Other endpoints (e.g., `/health`) continue to work normally
+
+This allows parallel development — frontend and MCP teams can work locally without needing AWS access.
+
+#### Configuring Real Credentials
+
+Once you have AWS access:
+
+1. Update `infra/docker/.env` with real AWS credentials and Knowledge Base ID:
+   ```bash
+   AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+   AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+   BEDROCK_KB_ID=kb-abc123def456
+   ```
+2. Restart: `docker compose restart orchestrator` (from `infra/docker/`)
+
+#### Error Response Codes
+
+When queries fail, the orchestrator returns specific HTTP status codes:
+
+- **503 Service Unavailable**: RAG not configured (placeholder/missing credentials)
+- **502 Bad Gateway**: AWS service failure (invalid credentials, network error, KB not found)
+- **500 Internal Server Error**: Unexpected error (check container logs)
+
+All error responses include CORS headers to prevent browser CORS errors from masking the actual issue.
+
 ## Development
 
 ### Component Structure
@@ -112,12 +149,15 @@ If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is 
 | Error | Source | HTTP Status |
 | --- | --- | --- |
 | `BedrockServiceError` | `bedrock_service.py` | 502 (upstream error) |
-| `RAGServiceError` | `rag_service.py` | (not yet caught at endpoint level) |
+| `RAGServiceError` | `rag_service.py` | 502 (knowledge base retrieval error) |
+| Unhandled `Exception` | Any | 500 (internal server error) |
 | `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found) |
 | Pydantic validation failure | FastAPI / `models.py` | 400 (custom handler converts 422 → 400) |
 | Missing or invalid API key | `main.py:require_api_key` | 401 |
 | Rate limit exceeded | slowapi | 429 |
 | `rag_service is None` | `main.py` | 503 (service not configured) |
+
+All error responses include CORS headers via the global exception handler, ensuring browsers display the actual error instead of CORS policy errors.
 
 ### Testing
 

@@ -31,7 +31,7 @@ from models import (
     QueryResponse,
 )
 from services.bedrock_service import BedrockService, BedrockServiceError
-from services.rag_service import RAGService
+from services.rag_service import RAGService, RAGServiceError
 
 # ── Constants ─────────────────────────────────────────────────────
 
@@ -102,14 +102,47 @@ async def lifespan(app: FastAPI):
     aws_region = os.getenv("AWS_REGION", "us-east-1")
     bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "")
     bedrock_kb_id = os.getenv("BEDROCK_KB_ID", "")
+    aws_access_key = os.getenv("AWS_ACCESS_KEY_ID", "")
+    aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY", "")
 
-    if bedrock_model_id and bedrock_kb_id:
-        bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
-        app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
-        logger.info("RAG service initialized (model=%s, kb=%s)", bedrock_model_id, bedrock_kb_id)
+    # Define placeholder patterns that indicate unconfigured credentials
+    _PLACEHOLDER_PATTERNS = ["your_", "placeholder", "changeme", "example"]
+
+    def _is_placeholder(value: str) -> bool:
+        """Check if a credential value appears to be a placeholder."""
+        if not value:
+            return True
+        value_lower = value.lower()
+        return any(pattern in value_lower for pattern in _PLACEHOLDER_PATTERNS)
+
+    # Validate that all required AWS credentials are present and not placeholders
+    aws_configured = (
+        bedrock_model_id
+        and bedrock_kb_id
+        and not _is_placeholder(bedrock_kb_id)
+        and not _is_placeholder(aws_access_key)
+        and not _is_placeholder(aws_secret_key)
+    )
+
+    if aws_configured:
+        try:
+            bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
+            app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
+            logger.info("RAG service initialized (model=%s, kb=%s)", bedrock_model_id, bedrock_kb_id)
+        except Exception as exc:
+            logger.error("Failed to initialize RAG service: %s", exc)
+            app.state.rag_service = None
+            logger.warning("RAG service initialization failed — query endpoint unavailable")
     else:
         app.state.rag_service = None
-        logger.warning("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
+        if bedrock_model_id or bedrock_kb_id:
+            logger.warning(
+                "AWS credentials appear to be placeholder values — query endpoint unavailable. "
+                "Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and BEDROCK_KB_ID to real values, "
+                "or leave BEDROCK_MODEL_ID and BEDROCK_KB_ID empty to skip RAG initialization."
+            )
+        else:
+            logger.info("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
 
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
@@ -144,6 +177,7 @@ _cors_origins = [
     "http://localhost:3000",
     "http://localhost:5173",
     "http://localhost:4173",
+    "http://localhost:8080"
 ]
 if _frontend_url := os.getenv("FRONTEND_URL"):
     _cors_origins.append(_frontend_url)
@@ -187,6 +221,21 @@ async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONR
     return JSONResponse(
         status_code=exc.status_code,
         content={"error": exc.detail},
+    )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Catch-all handler for unhandled exceptions.
+
+    Ensures all error responses include proper CORS headers and follow the
+    API spec's error response format. This prevents browsers from showing
+    CORS errors when the actual issue is an internal server error.
+    """
+    logger.exception("Unhandled exception: %s", exc)
+    return JSONResponse(
+        status_code=500,
+        content={"error": "Internal server error"},
     )
 
 # ── Auth Dependency ───────────────────────────────────────────────
@@ -261,6 +310,12 @@ async def query_endpoint(
     except BedrockServiceError:
         logger.error("Bedrock upstream error for conversation %s", conv_id)
         raise HTTPException(status_code=502, detail="Upstream AI service error")
+    except RAGServiceError as exc:
+        logger.error("RAG service error for conversation %s: %s", conv_id, exc)
+        raise HTTPException(status_code=502, detail="Knowledge base retrieval error")
+    except Exception as exc:
+        logger.exception("Unexpected error during query for conversation %s", conv_id)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
     result.conversation_id = conv_id
     conversation_manager.add_message(
