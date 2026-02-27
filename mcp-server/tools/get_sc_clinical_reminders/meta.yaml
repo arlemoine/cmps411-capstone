@@ -1,0 +1,45 @@
+name: get_sc_clinical_reminders
+description: Get overdue clinical reminders for service-connected condition follow-up care
+version: 1.0.0
+category: quality_of_care
+
+required_roles:
+  - provider
+  - care_coordinator
+  - nurse
+
+endpoints:
+  - name: get_sc_clinical_reminders
+    path: /tools/get_sc_clinical_reminders
+    method: GET
+    description: Retrieve overdue SC-related reminders
+
+input_schema:
+  get_sc_clinical_reminders:
+    status:
+      type: string
+      required: false
+      default: "OVERDUE"
+      options: ["DUE", "OVERDUE", "COMPLETED", "DEFERRED"]
+      description: Reminder status to filter by
+      example: "OVERDUE"
+
+    sc_related_only:
+      type: boolean
+      required: false
+      default: true
+      description: Only show SC-related reminders
+      example: true
+
+    limit:
+      type: integer
+      required: false
+      default: 100
+      max: 200
+      description: Maximum number of results
+      example: 100
+
+use_cases:
+  - "Show me overdue SC-related clinical reminders"
+  - "Which veterans need follow-up for their service-connected conditions?"
+  - "Find patients with overdue SC follow-up appointments"

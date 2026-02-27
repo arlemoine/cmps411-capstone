@@ -1,3 +1,1 @@
-"""
-Test Suite for MCP Server
-"""
+"""MCP Server Tests"""

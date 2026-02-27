@@ -1,0 +1,34 @@
+name: check_presumptive_eligibility
+description: Check if patient's diagnoses qualify for presumptive service connection based on exposures
+version: 1.0.0
+category: va_eligibility
+
+required_roles:
+  - provider
+  - eligibility_specialist
+  - benefits_coordinator
+
+endpoints:
+  - name: check_presumptive_eligibility
+    path: /tools/check_presumptive_eligibility/{patient_id}
+    method: GET
+    description: Check if veteran's diagnoses qualify for presumptive SC
+
+input_schema:
+  check_presumptive_eligibility:
+    patient_id:
+      type: string
+      required: true
+      description: Patient UUID
+      example: "123e4567-e89b-12d3-a456-426614174000"
+
+    icd10_code:
+      type: string
+      required: false
+      description: Optional specific ICD-10 code to check
+      example: "E11.9"
+
+use_cases:
+  - "Does this veteran's diabetes qualify for Agent Orange presumptive?"
+  - "Check if patient's diagnosis is presumptive service-connected"
+  - "Identify potential service connection claims"

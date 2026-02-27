@@ -1,0 +1,266 @@
+# Tool Metadata for LLM Orchestrator
+# This file helps the AI understand when and how to use this tool
+
+name: get_patient_full_info
+description: Get comprehensive information about one specific patient including demographics, medications, lab results, diagnoses, vitals, and VA eligibility
+version: 1.0.0
+
+# Required roles (RBAC)
+required_roles:
+  - physician
+  - nurse
+  - medical_assistant
+  - social_worker
+
+# Endpoints provided by this tool
+endpoints:
+  - name: get_patient_full_info
+    path: /tools/get_patient_full_info/{patient_id}
+    method: GET
+    description: Get complete patient record including demographics, meds, labs, diagnoses, vitals, and VA eligibility
+
+# Input Parameters
+input_schema:
+  get_patient_full_info:
+    patient_id:
+      type: string
+      required: true
+      format: uuid
+      description: Unique patient identifier (must be obtained from patient search first)
+      example: "550e8400-e29b-41d4-a716-446655440000"
+
+# Output Schema
+output_schema:
+  type: object
+  properties:
+    demographics:
+      type: object
+      description: Patient demographics and contact information
+      properties:
+        id:
+          type: string
+          description: Patient UUID
+        mrn:
+          type: string
+          description: Medical Record Number
+        first_name:
+          type: string
+          description: Patient first name
+        last_name:
+          type: string
+          description: Patient last name
+        date_of_birth:
+          type: string
+          format: date
+          description: Date of birth (YYYY-MM-DD)
+        age:
+          type: integer
+          description: Calculated age in years
+        gender:
+          type: string
+          description: Patient gender
+        phone:
+          type: string
+          description: Contact phone number
+        email:
+          type: string
+          description: Email address
+        address_line1:
+          type: string
+          description: Street address
+        address_city:
+          type: string
+          description: City
+        address_state:
+          type: string
+          description: State abbreviation
+        address_zip:
+          type: string
+          description: ZIP code
+
+    va_eligibility:
+      type: object
+      nullable: true
+      description: VA benefits eligibility information
+      properties:
+        primary_eligibility:
+          type: string
+          description: Primary eligibility category
+        priority_group:
+          type: integer
+          description: VA priority group (1-8)
+        enrollment_status:
+          type: string
+          description: Current enrollment status
+        combined_sc_percentage:
+          type: integer
+          description: Combined service-connected disability percentage
+
+    medications:
+      type: array
+      description: List of active medications
+      items:
+        type: object
+        properties:
+          medication_name:
+            type: string
+            description: Brand name of medication
+          dosage:
+            type: string
+            description: Dosage strength
+          frequency:
+            type: string
+            description: How often to take
+          status:
+            type: string
+            description: Medication status (active/discontinued)
+          start_date:
+            type: string
+            format: date
+            description: When medication was started
+          prescriber:
+            type: string
+            description: Prescribing provider name
+
+    recent_labs:
+      type: array
+      description: Last 10 lab results
+      items:
+        type: object
+        properties:
+          test_name:
+            type: string
+            description: Name of lab test
+          result_value:
+            type: string
+            description: Test result value
+          unit:
+            type: string
+            description: Unit of measurement
+          abnormal_flag:
+            type: string
+            description: Abnormal indicator (H/L/null)
+          result_date:
+            type: string
+            format: date
+            description: Date test was performed
+
+    diagnoses:
+      type: array
+      description: List of active diagnoses
+      items:
+        type: object
+        properties:
+          icd10_code:
+            type: string
+            description: ICD-10 diagnosis code
+          description:
+            type: string
+            description: Diagnosis description
+          diagnosed_date:
+            type: string
+            format: date
+            description: Date of diagnosis
+          status:
+            type: string
+            description: Diagnosis status (active/resolved)
+
+    recent_vitals:
+      type: array
+      description: Last 5 vital sign measurements
+      items:
+        type: object
+        properties:
+          recorded_at:
+            type: string
+            format: datetime
+            description: When vitals were taken
+          blood_pressure:
+            type: string
+            description: BP in format "120/80"
+          heart_rate:
+            type: integer
+            description: Heart rate in BPM
+          temperature:
+            type: number
+            description: Temperature in Fahrenheit
+          weight_lbs:
+            type: number
+            description: Weight in pounds
+          oxygen_saturation:
+            type: number
+            description: O2 saturation percentage
+
+# Use Cases - When the LLM should call this tool
+use_cases:
+  - query: "Tell me everything about patient John Smith"
+    description: User wants comprehensive information about a specific patient
+    workflow: |
+      1. First use get_patients_by_age or get_all_patients to find John Smith
+      2. Get patient_id from search results
+      3. Call get_patient_full_info with that patient_id
+
+  - query: "What medications is patient MRN12345 taking?"
+    description: User wants detailed info including medications
+    workflow: |
+      1. Search for patient by MRN using get_patients_by_age
+      2. Get patient_id from results
+      3. Call get_patient_full_info to get all medications
+
+  - query: "Show me the latest lab results for patient with ID abc-123"
+    description: User wants lab results for a known patient
+    workflow: Call get_patient_full_info with the provided patient_id
+
+  - query: "What are the vitals and diagnoses for patient X?"
+    description: User wants clinical information about a patient
+    workflow: |
+      1. Find patient X using patient search tools
+      2. Call get_patient_full_info to get vitals and diagnoses
+
+  - query: "Is patient Jane Doe eligible for VA benefits?"
+    description: User wants to check VA eligibility
+    workflow: |
+      1. Find Jane Doe using patient search
+      2. Call get_patient_full_info to get VA eligibility section
+
+# Tool Capabilities
+capabilities:
+  - Get complete patient demographics
+  - Retrieve active medication lists
+  - View recent lab results (last 10)
+  - View active diagnoses
+  - View recent vital signs (last 5)
+  - Check VA eligibility and priority group
+  - Get service-connected disability percentage
+
+# Data Aggregation
+data_sources:
+  - patients table (demographics)
+  - va_eligibility table (VA benefits info)
+  - medications table (active meds only)
+  - lab_results table (last 10 results)
+  - diagnoses table (active diagnoses only)
+  - vitals table (last 5 measurements)
+
+# Important Notes
+notes:
+  - Patient ID must be obtained from a patient search first
+  - Returns 404 error if patient_id is not found
+  - Only returns ACTIVE medications and diagnoses
+  - Lab results limited to most recent 10
+  - Vital signs limited to most recent 5
+  - VA eligibility may be null if patient not enrolled
+
+# Security
+security:
+  - Read-only access (no modifications)
+  - All access logged for HIPAA compliance
+  - Comprehensive PHI access audit trail
+  - Requires valid patient_id (prevents fishing)
+
+# Performance Considerations
+performance:
+  - Executes 6 database queries per request
+  - Use sparingly - only when comprehensive data is needed
+  - For simple queries (just demographics), use get_patients_by_age instead
+  - Cached database connections via connection pool
