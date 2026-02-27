@@ -45,6 +45,17 @@ stages:
             workingDirectory: '$(workingDirectory)'
 
           - script: |
+              echo "Current directory: $(pwd)"
+              echo "Listing mcp-server contents:"
+              ls -la
+              echo "Checking for tests directory:"
+              ls -la tests/ || echo "tests/ directory not found!"
+              echo "Git commit being tested:"
+              git log -1 --oneline
+            displayName: 'Debug: Verify tests directory'
+            workingDirectory: '$(workingDirectory)'
+
+          - script: |
               pytest tests/ -m "unit" --junitxml=$(Build.ArtifactStagingDirectory)/unit-test-results.xml --tb=short -v
             displayName: 'Run unit tests'
             workingDirectory: '$(workingDirectory)'
