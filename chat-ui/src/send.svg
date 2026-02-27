@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="16mm"
+   height="16mm"
+   viewBox="0 0 16 16"
+   version="1.1"
+   id="svg1"
+   inkscape:export-filename="bitmap.svg"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96"
+   inkscape:version="1.4.2 (f4327f4, 2025-05-13)"
+   sodipodi:docname="send.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="12.78"
+     inkscape:cx="30.203443"
+     inkscape:cy="30.242567"
+     inkscape:window-width="1920"
+     inkscape:window-height="991"
+     inkscape:window-x="-9"
+     inkscape:window-y="-9"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg1" />
+  <defs
+     id="defs1">
+    <inkscape:path-effect
+       effect="fillet_chamfer"
+       id="path-effect2"
+       is_visible="true"
+       lpeversion="1"
+       nodesatellites_param="F,0,0,1,0,0,0,1 @ F,0,0,1,0,0,0,1 @ F,0,0,1,0,0,0,1"
+       radius="0"
+       unit="px"
+       method="auto"
+       mode="F"
+       chamfer_steps="1"
+       flexible="false"
+       use_knot_distance="true"
+       apply_no_radius="true"
+       apply_with_radius="true"
+       only_selected="false"
+       hide_knots="false" />
+  </defs>
+  <path
+     id="path4"
+     style="fill:#ffffff;stroke-width:0.0583734;paint-order:markers stroke fill"
+     d="M 0.18515966,0.15559092 C 0.03723124,1.6238396 0.03194876,3.0991765 0,4.5719481 2.1177093,5.7387237 4.2256956,6.9248006 6.2283481,8.241469 4.2364609,9.4126034 2.1340547,10.414277 0.03032391,11.419161 0.07871121,12.947212 0.08793541,14.479196 0.28164484,16 1.9032331,15.336026 3.4569744,14.554017 5.0211827,13.793124 7.8194091,12.404756 10.589892,10.973639 13.324078,9.4896245 14.229095,8.9910691 15.123852,8.4777611 16,7.9407946 14.441233,6.9888325 12.798799,6.1501681 11.17278,5.2917481 8.1909344,3.7406241 5.170877,2.2442273 2.1094917,0.818093 1.4818176,0.53030664 0.84453016,0.25899074 0.20078107,0 0.19557407,0.0518636 0.19036677,0.10372728 0.18515966,0.15559092 Z" />
+</svg>

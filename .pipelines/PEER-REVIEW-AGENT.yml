@@ -1,0 +1,15 @@
+trigger: none
+
+# USE CI TEMPLATE FROM dssinc4/AI/ado-pr-review-agent
+resources:
+  repositories:
+    - repository: ado-peer-review-agent
+      type: git
+      name: DssIntegration/ado-peer-review-agent  
+      ref: refs/heads/master     
+
+stages:
+  # Run AI Peer Review Agent
+  - template: .pipelines/templates/TMPL-PR-REVIEW-AGENT.yml@ado-peer-review-agent
+    parameters:
+      awsServiceConnection: 'aws-ai-service-account-Spring26'

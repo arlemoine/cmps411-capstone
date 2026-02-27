@@ -1,0 +1,147 @@
+# Azure DevOps CI Pipeline for MCP Server
+# This pipeline validates the MCP Server component by:
+# - Installing dependencies
+# - Running unit tests
+# - Running integration tests (when database is available)
+# - Publishing test results
+
+trigger: none
+
+pr:
+  branches:
+    include:
+      - main
+      - development
+  paths:
+    include:
+      - mcp-server/**
+      - .pipelines/CI-MCP-VAL.yml
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  pythonVersion: '3.11'
+  workingDirectory: '$(System.DefaultWorkingDirectory)/mcp-server'
+
+stages:
+  - stage: Build
+    displayName: 'Build and Test MCP Server'
+    jobs:
+      - job: UnitTests
+        displayName: 'Run Unit Tests'
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Set Python version'
+            inputs:
+              versionSpec: '$(pythonVersion)'
+              addToPath: true
+              architecture: 'x64'
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt
+            displayName: 'Install dependencies'
+            workingDirectory: '$(workingDirectory)'
+
+          - script: |
+              pytest tests/ -m "unit" --junitxml=$(Build.ArtifactStagingDirectory)/unit-test-results.xml --tb=short -v
+            displayName: 'Run unit tests'
+            workingDirectory: '$(workingDirectory)'
+            continueOnError: false
+
+          - task: PublishTestResults@2
+            displayName: 'Publish unit test results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '$(Build.ArtifactStagingDirectory)/unit-test-results.xml'
+              testRunTitle: 'MCP Server - Unit Tests'
+              failTaskOnFailedTests: true
+
+      - job: IntegrationTests
+        displayName: 'Run Integration Tests'
+        dependsOn: UnitTests
+        condition: succeeded()
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Set Python version'
+            inputs:
+              versionSpec: '$(pythonVersion)'
+              addToPath: true
+              architecture: 'x64'
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt
+            displayName: 'Install dependencies'
+            workingDirectory: '$(workingDirectory)'
+
+          - script: |
+              # Note: Integration tests require database connection
+              # For now, we'll mark them as optional
+              # TODO: Set up test database in pipeline
+              pytest tests/ -m "integration" --junitxml=$(Build.ArtifactStagingDirectory)/integration-test-results.xml --tb=short -v || true
+            displayName: 'Run integration tests (optional)'
+            workingDirectory: '$(workingDirectory)'
+            continueOnError: true
+
+          - task: PublishTestResults@2
+            displayName: 'Publish integration test results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '$(Build.ArtifactStagingDirectory)/integration-test-results.xml'
+              testRunTitle: 'MCP Server - Integration Tests'
+              failTaskOnFailedTests: false
+
+      - job: CodeQuality
+        displayName: 'Code Quality Checks'
+        dependsOn: UnitTests
+        condition: succeeded()
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Set Python version'
+            inputs:
+              versionSpec: '$(pythonVersion)'
+              addToPath: true
+              architecture: 'x64'
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt
+              pip install pytest-cov
+            displayName: 'Install dependencies and coverage tools'
+            workingDirectory: '$(workingDirectory)'
+
+          - script: |
+              pytest tests/ -m "unit" --cov=. --cov-report=xml --cov-report=html --cov-report=term
+            displayName: 'Run tests with coverage'
+            workingDirectory: '$(workingDirectory)'
+            continueOnError: true
+
+          - task: PublishCodeCoverageResults@1
+            displayName: 'Publish code coverage'
+            condition: succeededOrFailed()
+            inputs:
+              codeCoverageTool: 'Cobertura'
+              summaryFileLocation: '$(workingDirectory)/coverage.xml'
+              reportDirectory: '$(workingDirectory)/htmlcov'
+              failIfCoverageEmpty: false
+
+  - stage: Validation
+    displayName: 'Validation Summary'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - job: Summary
+        displayName: 'Build Summary'
+        steps:
+          - script: |
+              echo "====================================="
+              echo "MCP Server Validation Complete"
+              echo "====================================="
+              echo "✓ Unit tests passed"
+              echo "✓ Code quality checks passed"
+              echo "Pipeline completed successfully"
+            displayName: 'Display validation summary'

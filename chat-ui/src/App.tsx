@@ -1,22 +1,52 @@
 import { useState } from 'react'
 import './App.css'
+import { sendQuery, Source } from './services/orchestrator'
+import InputArea from './components/input_area'
+
+interface Message {
+  text: string;
+  sender: 'user' | 'ai';
+  sources?: Source[];
+}
 
 function App() {
   const [message, setMessage] = useState('')
-  const [messages, setMessages] = useState<Array<{ text: string; sender: 'user' | 'ai' }>>([])
+  const [messages, setMessages] = useState<Message[]>([])
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined)
+  const [isLoading, setIsLoading] = useState(false)
 
-  const handleSend = () => {
-    if (message.trim()) {
-      setMessages([...messages, { text: message, sender: 'user' }])
+  const handleSend = async () => {
+    if (message.trim() && !isLoading) {
+      const userMessage = message
+      setMessages([...messages, { text: userMessage, sender: 'user' }])
       setMessage('')
+      setIsLoading(true)
+      
 
-      // Placeholder AI response
-      setTimeout(() => {
+      try {
+        const response = await sendQuery(userMessage, conversationId)
+
+        // Update conversation ID if this is the first message
+        if (!conversationId) {
+          setConversationId(response.conversation_id)
+        }
+
+        // Add AI response with sources
         setMessages(prev => [...prev, {
-          text: 'This is a placeholder response. The orchestrator will be connected later.',
+          text: response.response,
+          sender: 'ai',
+          sources: response.sources
+        }])
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : 'Failed to get response'
+    
+        setMessages(prev => [...prev, {
+          text: `Error: ${errorMessage}`,
           sender: 'ai'
         }])
-      }, 500)
+      } finally {
+        setIsLoading(false)
+      }
     }
   }
 
@@ -24,35 +54,47 @@ function App() {
     <div className="app">
       <header className="header">
         <h1>Healthcare AI Chat</h1>
-        <p>CMPS 411 Capstone Project - Template v0.1</p>
+        <p>CMPS 411 Capstone Project - v0.1</p>
       </header>
 
       <div className="chat-container">
         <div className="messages">
           {messages.length === 0 ? (
             <div className="empty-state">
-              <p>Welcome! This is a basic template.</p>
-              <p>Try editing <code>src/App.tsx</code> and see changes instantly.</p>
+              <p>Welcome! Ask a question about healthcare documents or patient data.</p>
+              <p>Connected to LLM Orchestrator (RAG + MCP)</p>
             </div>
           ) : (
             messages.map((msg, idx) => (
               <div key={idx} className={`message ${msg.sender}`}>
                 <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> {msg.text}
+                {msg.sources && msg.sources.length > 0 && (
+                  <div className="sources">
+                    <strong>Sources:</strong>
+                    <ul>
+                      {msg.sources.map((source, sourceIdx) => (
+                        <li key={sourceIdx}>
+                          {source.citation} [{source.type.toUpperCase()}] {source.description}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ))
           )}
+          {isLoading && (
+            <div className="message ai loading">
+              <strong>AI:</strong> <em>Thinking...</em>
+            </div>
+          )}
         </div>
-
-        <div className="input-area">
-          <input
-            type="text"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyPress={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Type a message..."
-          />
-          <button onClick={handleSend}>Send</button>
-        </div>
+        <InputArea
+          message={message}
+          onMessageChange={setMessage}
+          onSend={handleSend}
+          isLoading={isLoading}
+        />
       </div>
     </div>
   )

@@ -16,9 +16,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy the rest of the application code
 COPY . .
 
+# Add src/ to Python path so imports like "from models import ..." resolve
+# correctly without requiring a package __init__.py
+ENV PYTHONPATH=/app/src
+
 # Expose the port the orchestrator will run on
 EXPOSE 8080
 
-# Default command to run the app
-# TODO: Update this once Adam sets up the actual entry point
-CMD ["python", "-u", "main.py"]
+# Run with --reload so file changes are picked up automatically during development
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
