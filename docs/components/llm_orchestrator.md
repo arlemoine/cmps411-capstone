@@ -15,7 +15,7 @@ The LLM Orchestrator is the brain of the system. It receives queries from the Ch
 
 **Tech stack:** Python, FastAPI, boto3 (AWS SDK)
 
-**Status:** 🔄 Phase 1 in progress — RAG query endpoint complete, MCP integration upcoming
+**Status:** Phase 1 complete — Phase 2 (MCP tool integration) in progress
 
 ## Setup
 
@@ -55,11 +55,13 @@ This allows parallel development — frontend and MCP teams can work locally wit
 Once you have AWS access:
 
 1. Update `infra/docker/.env` with real AWS credentials and Knowledge Base ID:
+
    ```bash
-   AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+   AWS_ACCESS_KEY_ID=EXAMPLEAIOSFODNN7
    AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
    BEDROCK_KB_ID=kb-abc123def456
    ```
+
 2. Restart: `docker compose restart orchestrator` (from `infra/docker/`)
 
 #### Error Response Codes
@@ -88,8 +90,8 @@ llm-orchestrator/
 │   └── services/
 │       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
-│       ├── mcp_service.py      # Stub — MCP integration upcoming
-│       └── query_router.py     # Stub — query routing upcoming
+│       ├── mcp_service.py      # MCP HTTP client + tool registry (Phase 2 in progress)
+│       └── query_router.py     # Agentic orchestration loop (Phase 2 in progress)
 └── tests/
     ├── conftest.py
     ├── unit/
@@ -106,7 +108,7 @@ llm-orchestrator/
 
 ### Request Flow
 
-How a query moves through the code (`POST /api/query`):
+How a query moves through the code (`POST /api/query`) — **current Phase 1 flow**:
 
 1. **`main.py:query_endpoint`** — auth check, rate limit, validate conversation_id format
 2. **`conversation_manager`** — get or create conversation, append user message
@@ -120,6 +122,8 @@ How a query moves through the code (`POST /api/query`):
 6. **Back in `main.py`** — sets `conversation_id` on the response, saves assistant message to conversation store
 
 The system prompt is defined in `rag_service.py` (`_SYSTEM_PROMPT`), not in `main.py`. It instructs Claude to cite sources inline using `[1]`, `[2]`, etc.
+
+> **Phase 2** replaces steps 3–5 with `query_router.process()` — an agentic loop where Claude calls tools (RAG and/or MCP) as needed. See [`docs/plans/phase_2_orchestrator.md`](../plans/phase_2_orchestrator.md) for the new flow.
 
 ### Service Wiring
 
@@ -157,9 +161,38 @@ If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is 
 | Rate limit exceeded | slowapi | 429 |
 | `rag_service is None` | `main.py` | 503 (service not configured) |
 
+*Phase 2 additions:*
+
+| `MCPServiceError` | `mcp_service.py` | 502 (unrecoverable MCP error) |
+
 All error responses include CORS headers via the global exception handler, ensuring browsers display the actual error instead of CORS policy errors.
 
 ### Testing
+
+#### Manual Testing Checklist
+
+- [ ] Health check returns 200 OK
+- [ ] Query with no conversation_id auto-generates one
+- [ ] Query with conversation_id maintains context
+- [ ] Follow-up question uses previous context
+- [ ] Citations are included in response
+- [ ] Empty query returns 400 error
+- [ ] Invalid conversation_id returns 400 error
+- [ ] RAG-only query works (document question)
+- [ ] MCP-only query works (patient data question)
+- [ ] Hybrid query works (combines both sources)
+- [ ] Get conversation history returns correct messages
+- [ ] Get conversation with invalid ID returns 404
+- [ ] Request without API key returns 401
+- [ ] Request with invalid API key returns 401
+- [ ] Request with valid API key succeeds
+- [ ] Health check works without API key
+- [ ] CORS preflight OPTIONS request returns correct headers
+- [ ] POST request from allowed origin succeeds
+- [ ] X-API-Key header is allowed in CORS preflight
+- [ ] Rate limit enforced (21st request in 1 minute returns 429)
+
+#### Automated Tests
 
 Tests run inside the Docker container (pytest is not installed on the host):
 
@@ -192,13 +225,9 @@ See `docs/api_specification.md` for the full API reference — endpoints, authen
 
 ### Roadmap
 
-Planned work for upcoming phases (not yet finalized):
+Phase 2 work (MCP integration, agentic routing, RAG-as-tool refactor) is fully planned in [`docs/plans/phase_2_orchestrator.md`](../plans/phase_2_orchestrator.md). That document covers all files to modify, step-by-step implementation, testing strategy, and cross-team coordination.
 
-- **MCP tool integration** — wire `mcp_service.py` and `query_router.py`; enable hybrid RAG + database queries
-- **Streaming responses** — stream tokens to the frontend for better UX
-- **Persistent conversation storage** — replace in-memory store with a durable backend
-- **AWS-managed rate limiting** — move rate limiting to API Gateway or similar
-- **CloudFront for citation URLs** — replace presigned S3 URLs with permanent CloudFront URLs (see details below)
+Longer-term backlog (not yet planned): streaming responses, persistent conversation storage, AWS-managed rate limiting.
 
 ## Q&A
 

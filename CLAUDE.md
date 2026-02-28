@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project Overview
 
 This is a capstone project building an AI-powered healthcare information system that combines:
+
 - **RAG (Retrieval-Augmented Generation)**: Document-based knowledge retrieval using AWS Bedrock Knowledge Base
 - **MCP (Model Context Protocol)**: Structured database queries through safe, scoped tools
 - **Chat UI (React + TypeScript)**: User interface for querying both documents and live data
@@ -52,6 +53,7 @@ The system allows healthcare professionals to ask questions that are answered us
 ### Development Environment
 
 The project uses Docker for local development with containerized services:
+
 - MCP Server (Python)
 - LLM Orchestrator (Python)
 - Chat UI (React/Vite)
@@ -64,11 +66,13 @@ All services communicate via Docker bridge network. Infrastructure setup is mana
 See `docs/tools/docker.md` for complete Docker reference.
 
 **Key commands:**
+
 - Start: `docker compose up -d` (from infra/docker/)
 - Stop: `docker compose down`
 - Logs: `docker compose logs -f <service>`
 
 **Dependency management:**
+
 - Log dependency needs in Jira (Epic 2)
 - Infra lead updates requirements and rebuilds containers
 - Never commit changes made inside containers
@@ -133,8 +137,10 @@ The repository is organized by system component (aligned with Jira epics):
 │   ├── tools/                   # Tool references
 │   │   ├── docker.md
 │   │   └── claude_code.md
-│   └── extra/                   # Supplemental documentation
-│       └── tech_stack_concepts.md
+│   ├── extra/                   # Supplemental documentation
+│   │   └── tech_stack_concepts.md
+│   └── plans/                   # Implementation plans and design documents
+│       └── phase_2_orchestrator.md
 ├── CLAUDE.md             # AI assistant context
 └── README.md
 ```
@@ -185,9 +191,10 @@ The project is organized into 6 Jira epics that represent parallel workstreams:
 
 These epics organize the parallel development focuses by showing how work is divided across the team.
 
-## MCP Tools (Planned)
+## MCP Tools
 
 Potential clinical query tools to implement:
+
 - Patient demographics/search
 - Medications per patient
 - Lab results per patient
@@ -198,6 +205,7 @@ Potential clinical query tools to implement:
 - Recent prescriptions or changes
 
 Each tool:
+
 - Has specific, scoped inputs (no arbitrary SQL)
 - Returns structured, predictable JSON output
 - Is read-only (no destructive operations)
@@ -206,6 +214,7 @@ Each tool:
 ## Key Documentation
 
 **Getting Started:**
+
 - `docs/setup.md`: Complete setup guide for local development
 
 **API Reference:**
@@ -213,6 +222,7 @@ Each tool:
 - `docs/api_specification.md`: LLM Orchestrator API reference — endpoints, auth, rate limiting, request/response formats
 
 **Component Documentation:**
+
 - `docs/components/chat_ui.md`: React frontend development
 - `docs/components/llm_orchestrator.md`: Query routing and Bedrock integration
 - `docs/components/mcp_server.md`: MCP tool implementation
@@ -220,10 +230,16 @@ Each tool:
 - `docs/components/infra.md`: Infrastructure and deployment
 
 **Tool References:**
+
 - `docs/tools/docker.md`: Docker commands and workflow
 - `docs/tools/claude_code.md`: How to interact with Claude Code efficiently
 
+**Planning:**
+
+- `docs/plans/phase_2_orchestrator.md`: Phase 2 orchestrator implementation plan (MCP integration)
+
 **Supplemental:**
+
 - `docs/extra/tech_stack_concepts.md`: AWS Bedrock, RAG, MCP, vector embeddings explained
 
 ## Important Notes
