@@ -1,15 +1,15 @@
-# LLM Orchestrator API Specification (Phase 1)
+# LLM Orchestrator API Specification
 
 ## Overview
 
 The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abstracts all complexity of RAG (Bedrock Knowledge Base), MCP (database tools), and AWS Bedrock integration behind a unified interface.
 
-**Phase 1 Scope:**
+**Scope:**
 
 - Non-streaming request/response
 - In-memory conversation management (lost on restart)
 - Simple health check
-- Basic query endpoint with citations
+- Query endpoint with citations
 - Auto-generated conversation IDs
 
 **Design Principles:**
@@ -278,15 +278,7 @@ X-API-Key: your-api-key-here
      "query": "Does patient 123 meet diabetes protocol criteria?"
    }
 
-2. Orchestrator Processing:
-   a. Auto-generate conversation_id if not provided
-   b. Retrieve conversation history (last 10 messages)
-   c. [Phase 1: RAG only] Query Bedrock Knowledge Base for document chunks
-      [Future: routing to MCP or hybrid once Epic 4 MCP server is integrated]
-   d. Build prompt with conversation history + RAG results
-   e. Call Bedrock Claude API
-   f. Extract citations from response
-   g. Store conversation turn in memory
+2. Orchestrator: routes query through available tools (RAG document search and/or MCP patient data), assembles results, and calls Bedrock to generate a cited response
 
 3. Orchestrator → Frontend Response
    {
@@ -396,462 +388,11 @@ export async function getConversation(
 }
 ```
 
-### React Component Example
-
-```typescript
-// src/components/ChatInterface.tsx
-
-import { useState } from 'react';
-import { sendQuery, type QueryResponse, type Source } from '../api/orchestrator';
-
-export function ChatInterface() {
-  const [query, setQuery] = useState('');
-  const [conversationId, setConversationId] = useState<string | undefined>();
-  const [messages, setMessages] = useState<Array<{
-    role: 'user' | 'assistant';
-    content: string;
-    sources?: Source[];
-  }>>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmit = async () => {
-    if (!query.trim()) return;
-
-    // Add user message
-    setMessages(prev => [...prev, { role: 'user', content: query }]);
-    setLoading(true);
-    setError(null);
-
-    try {
-      const response: QueryResponse = await sendQuery({
-        query,
-        conversation_id: conversationId,
-      });
-
-      // Update conversation ID if this is the first message
-      if (!conversationId) {
-        setConversationId(response.conversation_id);
-      }
-
-      // Add assistant response
-      setMessages(prev => [...prev, {
-        role: 'assistant',
-        content: response.response,
-        sources: response.sources,
-      }]);
-
-      setQuery('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleNewChat = () => {
-    setConversationId(undefined);
-    setMessages([]);
-  };
-
-  return (
-    <div className="chat-interface">
-      <button onClick={handleNewChat}>New Chat</button>
-
-      <div className="messages">
-        {messages.map((msg, idx) => (
-          <div key={idx} className={`message ${msg.role}`}>
-            <strong>{msg.role === 'user' ? 'You' : 'AI'}:</strong> {msg.content}
-            {msg.sources && msg.sources.length > 0 && (
-              <div className="sources">
-                <strong>Sources:</strong>
-                {msg.sources.map((source, i) => (
-                  <span key={i} className="source" title={source.title}>
-                    {source.citation} ({source.type})
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {error && <div className="error">{error}</div>}
-
-      <div className="input-area">
-        <input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          onKeyPress={e => e.key === 'Enter' && !loading && handleSubmit()}
-          placeholder="Ask a question..."
-          disabled={loading}
-        />
-        <button onClick={handleSubmit} disabled={loading || !query.trim()}>
-          {loading ? 'Sending...' : 'Send'}
-        </button>
-      </div>
-    </div>
-  );
-}
-```
-
 ---
 
-## Backend Implementation
+## Developer Reference
 
-### Project Structure
-
-```text
-llm-orchestrator/
-├── src/
-│   ├── main.py                    # FastAPI entry point
-│   ├── models.py                  # Pydantic request/response models
-│   ├── conversation_manager.py    # In-memory conversation storage
-│   └── services/
-│       ├── query_router.py        # Determines RAG vs MCP routing
-│       ├── rag_service.py         # Bedrock KB integration
-│       ├── mcp_service.py         # MCP server client
-│       └── bedrock_service.py     # Claude API calls
-├── requirements.txt
-└── Dockerfile
-```
-
-### Dependencies
-
-```txt
-# requirements.txt
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-boto3>=1.28.0           # AWS SDK
-httpx>=0.25.0           # HTTP client for MCP
-pydantic>=2.0.0         # Request/response validation
-python-dotenv>=1.0.0    # Environment variables
-slowapi>=0.1.9          # In-memory rate limiting
-```
-
-**Key libraries:**
-
-- **FastAPI**: Web framework with async support
-- **boto3**: AWS SDK for Bedrock and Bedrock Knowledge Base
-- **httpx**: Async HTTP client for calling MCP server
-- **slowapi**: Simple in-memory rate limiting (per API key)
-- **uvicorn**: ASGI server for running FastAPI
-
-### FastAPI Entry Point
-
-```python
-# src/main.py
-from fastapi import FastAPI, HTTPException, Header, Depends, Request
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime
-import os
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-
-app = FastAPI(title="LLM Orchestrator", version="0.1.0")
-
-# Rate Limiting Configuration
-# Uses API key from header for rate limit keying (falls back to IP if no key)
-def rate_limit_key(request: Request):
-    """Extract API key from header for rate limiting, fallback to IP"""
-    api_key = request.headers.get("X-API-Key")
-    return api_key if api_key else get_remote_address(request)
-
-limiter = Limiter(key_func=rate_limit_key, default_limits=["20/minute"])
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-
-# CORS Configuration
-origins = [
-    "http://localhost:3000",      # React dev server (common)
-    "http://localhost:5173",      # Vite dev server (default)
-    "http://localhost:4173",      # Vite preview
-]
-
-# Add production origin from environment variable if set
-if production_origin := os.getenv("FRONTEND_URL"):
-    origins.append(production_origin)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key"],
-    max_age=600,  # Cache preflight requests for 10 minutes
-)
-
-# Import services (to be implemented)
-from conversation_manager import ConversationManager
-from services.query_router import QueryRouter
-from services.rag_service import RAGService
-from services.mcp_service import MCPService
-from services.bedrock_service import BedrockService
-
-# Initialize services
-conversations = ConversationManager()
-query_router = QueryRouter()
-rag_service = RAGService()
-mcp_service = MCPService()
-bedrock_service = BedrockService()
-
-# Models
-class QueryRequest(BaseModel):
-    query: str
-    conversation_id: Optional[str] = None
-
-class Source(BaseModel):
-    citation: str
-    type: str  # "rag" or "mcp"
-    title: str
-    uri: str
-    url: str
-
-class QueryResponse(BaseModel):
-    conversation_id: str
-    response: str
-    sources: List[Source]
-
-class ErrorResponse(BaseModel):
-    error: str
-
-# Startup validation
-@app.on_event("startup")
-async def startup_checks():
-    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
-    api_key = os.getenv("API_KEY")
-    if not dev_mode and not api_key:
-        raise RuntimeError(
-            "API_KEY must be set. To bypass auth in local development, set DEV_MODE=true."
-        )
-    if dev_mode:
-        print("WARNING: DEV_MODE=true — authentication is disabled. Do not use in production.")
-
-# API Key Authentication
-async def verify_api_key(x_api_key: str = Header(None)):
-    """Verify API key from request header"""
-    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
-    if dev_mode:
-        return  # Auth bypass in development
-    expected_key = os.getenv("API_KEY")
-    if x_api_key != expected_key:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or missing API key"
-        )
-
-# Endpoints
-@app.get("/health")
-async def health_check():
-    """Health check endpoint - no rate limiting"""
-    return {
-        "status": "healthy",
-        "version": "0.1.0",
-        "timestamp": datetime.utcnow().isoformat() + "Z"
-    }
-
-@app.post("/api/query", response_model=QueryResponse)
-@limiter.limit("20/minute")
-async def query(request: Request, req: QueryRequest, api_key: None = Depends(verify_api_key)):
-    # Validate query
-    if not req.query or not req.query.strip():
-        raise HTTPException(status_code=400, detail="Query text cannot be empty")
-
-    # Create or retrieve conversation
-    conv_id = req.conversation_id or conversations.create_conversation()
-
-    try:
-        # Get conversation history
-        history = conversations.get_history(conv_id)
-
-        # Determine routing strategy
-        strategy = query_router.classify_query(req.query, history)
-
-        # Gather context
-        rag_results = []
-        mcp_results = []
-
-        if strategy in ["rag", "hybrid"]:
-            rag_results = await rag_service.retrieve_documents(req.query)
-
-        if strategy in ["mcp", "hybrid"]:
-            mcp_results = await mcp_service.query_data(req.query, history)
-
-        # Generate response with Claude
-        response_text = await bedrock_service.generate_response(
-            query=req.query,
-            history=history,
-            rag_context=rag_results,
-            mcp_context=mcp_results
-        )
-
-        # Extract sources and citations
-        sources = _build_sources(rag_results, mcp_results)
-
-        # Store conversation turn
-        conversations.add_message(conv_id, "user", req.query)
-        conversations.add_message(conv_id, "assistant", response_text, sources=[s.dict() for s in sources])
-
-        return QueryResponse(
-            conversation_id=conv_id,
-            response=response_text,
-            sources=sources
-        )
-
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        # Log error internally
-        print(f"Error processing query: {e}")
-        raise HTTPException(status_code=500, detail="An error occurred processing your query")
-
-@app.get("/api/conversation/{conversation_id}")
-@limiter.limit("20/minute")
-async def get_conversation(request: Request, conversation_id: str, api_key: None = Depends(verify_api_key)):
-    """Get conversation history by ID"""
-    try:
-        history = conversations.get_history(conversation_id)
-        return {
-            "conversation_id": conversation_id,
-            "messages": history,
-            "message_count": len(history)
-        }
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-def _build_sources(rag_results) -> List[Source]:
-    """Convert RAG results into source citations.
-    MCP sources will be added here once Epic 4 MCP integration is complete.
-    """
-    sources = []
-    for i, result in enumerate(rag_results):
-        sources.append(Source(
-            citation=f"[{i + 1}]",
-            type="rag",
-            title=result.get("title", ""),
-            uri=result.get("uri", ""),
-            url=result.get("url", ""),
-        ))
-    return sources
-```
-
-### Conversation Manager
-
-```python
-# src/conversation_manager.py
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional
-import uuid
-
-class ConversationManager:
-    """Manages in-memory conversation history with TTL cleanup"""
-
-    def __init__(self):
-        self.conversations: Dict[str, dict] = {}
-        self.max_history_messages = 10  # Keep last 10 messages
-        self.ttl_hours = 1  # Conversations expire after 1 hour
-
-    def create_conversation(self) -> str:
-        """Create a new conversation and return its ID"""
-        conv_id = f"conv_{uuid.uuid4().hex[:12]}"
-        self.conversations[conv_id] = {
-            "messages": [],
-            "last_accessed": datetime.utcnow()
-        }
-        return conv_id
-
-    def add_message(self, conv_id: str, role: str, content: str, sources: Optional[List[dict]] = None):
-        """Add a message to the conversation"""
-        if conv_id not in self.conversations:
-            raise ValueError(f"Conversation {conv_id} not found")
-
-        message = {
-            "role": role,
-            "content": content
-        }
-        if sources:
-            message["sources"] = sources
-
-        self.conversations[conv_id]["messages"].append(message)
-        self.conversations[conv_id]["last_accessed"] = datetime.utcnow()
-
-        # Keep only last N messages
-        if len(self.conversations[conv_id]["messages"]) > self.max_history_messages:
-            self.conversations[conv_id]["messages"] = \
-                self.conversations[conv_id]["messages"][-self.max_history_messages:]
-
-    def get_history(self, conv_id: str) -> List[dict]:
-        """Get conversation history"""
-        if conv_id not in self.conversations:
-            raise ValueError(f"Conversation {conv_id} not found")
-
-        self.conversations[conv_id]["last_accessed"] = datetime.utcnow()
-        return self.conversations[conv_id]["messages"]
-
-    def cleanup_old_conversations(self):
-        """Remove conversations older than TTL (call periodically)"""
-        cutoff = datetime.utcnow() - timedelta(hours=self.ttl_hours)
-        self.conversations = {
-            k: v for k, v in self.conversations.items()
-            if v["last_accessed"] > cutoff
-        }
-```
-
-### Prompt Engineering
-
-```python
-# Example prompt construction in bedrock_service.py
-
-SYSTEM_PROMPT = """You are a healthcare AI assistant. Answer questions using the provided context from clinical documents and patient data.
-
-IMPORTANT:
-- Always cite your sources using [1], [2], etc.
-- If information is not in the provided context, say so clearly
-- For patient data, include dates and specific values
-- For clinical guidelines, reference the document name
-
-Context from clinical documents:
-{rag_context}
-
-Context from patient database:
-{mcp_context}
-
-Previous conversation:
-{conversation_history}
-
-User question: {user_query}
-
-Provide a clear, accurate answer with inline citations [1], [2], etc."""
-
-def build_prompt(query, history, rag_context, mcp_context):
-    # Format conversation history
-    history_text = "\n".join([
-        f"{msg['role']}: {msg['content']}"
-        for msg in history[-5:]  # Last 5 messages for context
-    ])
-
-    # Format RAG context
-    rag_text = "\n".join([
-        f"[Document {i+1}] {doc['content']}"
-        for i, doc in enumerate(rag_context)
-    ])
-
-    # Format MCP context
-    mcp_text = "\n".join([
-        f"[Data {i+1}] {str(result)}"
-        for i, result in enumerate(mcp_context)
-    ])
-
-    return SYSTEM_PROMPT.format(
-        rag_context=rag_text or "No relevant documents found",
-        mcp_context=mcp_text or "No database results",
-        conversation_history=history_text or "No previous messages",
-        user_query=query
-    )
-```
+For implementation details — service architecture, code conventions, and how to develop the orchestrator — see [`docs/components/llm_orchestrator.md`](docs/components/llm_orchestrator.md).
 
 ---
 
@@ -884,45 +425,11 @@ FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for 
 - For production, set `FRONTEND_URL` to your deployed frontend domain (e.g., `https://your-app.com`)
 - Never use wildcards (`*`) for allowed origins with authentication
 
-### Hardcoded Defaults (Phase 1)
-
-```python
-# Configuration constants
-TEMPERATURE = 0.7
-MAX_SOURCES = 5
-MAX_HISTORY_MESSAGES = 10
-CONVERSATION_TTL_HOURS = 1
-RATE_LIMIT = "20/minute"  # 20 requests per minute per API key
-```
-
 ---
 
 ## Testing
 
-### Manual Testing Checklist
-
-- [ ] Health check returns 200 OK
-- [ ] Query with no conversation_id auto-generates one
-- [ ] Query with conversation_id maintains context
-- [ ] Follow-up question uses previous context
-- [ ] Citations are included in response
-- [ ] Empty query returns 400 error
-- [ ] Invalid conversation_id returns 400 error
-- [ ] RAG-only query works (document question)
-- [ ] MCP-only query works (patient data question)
-- [ ] Hybrid query works (combines both sources)
-- [ ] Get conversation history returns correct messages
-- [ ] Get conversation with invalid ID returns 404
-- [ ] Request without API key returns 401
-- [ ] Request with invalid API key returns 401
-- [ ] Request with valid API key succeeds
-- [ ] Health check works without API key
-- [ ] CORS preflight OPTIONS request returns correct headers
-- [ ] POST request from allowed origin succeeds
-- [ ] X-API-Key header is allowed in CORS preflight
-- [ ] Rate limit enforced (21st request in 1 minute returns 429)
-
-### Example Test Queries
+### Example Queries
 
 ```bash
 # Test 1: Health check
@@ -997,37 +504,16 @@ done
 
 ---
 
-## Future Enhancements (Phase 2+)
+## Planned Enhancements
 
-These features are **not** in Phase 1 scope but planned for future iterations:
-
-**Authentication & Security:**
-
-- **JWT Authentication** - Upgrade from API keys to JWT tokens with AWS Cognito
-- **Role-Based Access Control (RBAC)** - Different permissions for doctors, nurses, administrators
-- **Audit Logging** - Track which user accessed which patient data (HIPAA compliance)
-- **User Management** - User registration, login, password reset flows
-
-**Features:**
-
-- **Streaming responses** - Use Server-Sent Events (SSE) for token-by-token streaming
-- **File upload support** - Allow users to upload documents/images with queries
-- **Conversation persistence** - Store conversations in DynamoDB/Redis for durability
-- **Advanced routing options** - Let frontend specify RAG-only or MCP-only queries
-- **Token usage tracking** - Expose token counts in API for monitoring
-- **Confidence scores** - Return confidence metrics based on source quality
-- **Advanced rate limiting** - AWS API Gateway rate limiting (managed service) or Redis-backed rate limiting for multi-container deployments
-- **User feedback** - Thumbs up/down on responses for quality improvement
-- **Context parameters** - Explicit patient_id/encounter_id in request
-- **Request options** - Allow frontend to customize temperature, max_sources, etc.
+Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is documented in [`docs/plans/phase_2_orchestrator.md`](docs/plans/phase_2_orchestrator.md). The API contract (endpoints, request/response shapes) does not change in Phase 2.
 
 ---
 
 ## Notes
 
 - **Conversation storage**: In-memory only. Conversations are lost when container restarts.
-- **Conversation cleanup**: Run `conversations.cleanup_old_conversations()` periodically (e.g., every 15 minutes via background task)
-- **Rate limiting**: In-memory rate limiting using `slowapi` library. 20 requests per minute per API key. Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded. For production, migrate to AWS API Gateway or Redis-backed rate limiting.
+- **Rate limiting**: 20 requests per minute per API key. Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query
@@ -1042,68 +528,41 @@ These features are **not** in Phase 1 scope but planned for future iterations:
 
 **Common causes:**
 
-1. CORS middleware not configured in FastAPI
-2. Frontend origin not in `allow_origins` list
-3. Custom header (`X-API-Key`) not in `allow_headers`
-4. Typo in origin URL (check trailing slashes)
+1. Frontend origin not in the server's `allow_origins` list
+2. Custom header (`X-API-Key`) not in `allow_headers`
+3. Typo in origin URL (check trailing slashes)
 
-**Solutions:**
+**Diagnosis:**
 
-1. **Verify CORS middleware is configured**
-   - Check that `CORSMiddleware` is added to FastAPI app
-   - Ensure middleware is added before route handlers
-   - Confirm imports include `from fastapi.middleware.cors import CORSMiddleware`
+Check the browser Network tab for the preflight OPTIONS request and verify the response includes:
 
-2. **Check allowed origins**
-   - Development: Verify `http://localhost:3000` or `http://localhost:5173` is in origins list
-   - Production: Ensure `FRONTEND_URL` environment variable is set correctly
-   - No trailing slashes in origin URLs
+- `Access-Control-Allow-Origin: http://localhost:5173` (or your origin)
+- `Access-Control-Allow-Headers: Content-Type, X-API-Key`
 
-3. **Verify allowed headers**
-   - Ensure `X-API-Key` is included in `allow_headers` list
-   - Check browser Network tab for preflight OPTIONS request
+Test preflight manually:
 
-4. **Test preflight request**
+```bash
+curl -X OPTIONS http://localhost:8080/api/query \
+  -H "Origin: http://localhost:5173" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
+  -v
+```
 
-   ```bash
-   curl -X OPTIONS http://localhost:8080/api/query \
-     -H "Origin: http://localhost:3000" \
-     -H "Access-Control-Request-Method: POST" \
-     -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
-     -v
-   ```
+**Common causes from the frontend side:**
 
-**Development vs Production:**
-
-- **Development**: Use `http://localhost:3000` (or port where frontend runs)
-- **Production**: Set `FRONTEND_URL=https://your-app.com` in environment variables
-
-**Common mistakes:**
-
-- Forgetting to restart backend after adding CORS middleware
-- Using `allow_credentials=True` without specific origins
-- Adding wildcard `*` to `allow_origins` (insecure with authentication)
-- Not including both `Content-Type` AND `X-API-Key` in `allow_headers`
+- Origin URL doesn't match what's in the server's allow-list (check `VITE_API_URL`, no trailing slashes)
+- Missing `X-API-Key` in request headers
+- Production deploy: `FRONTEND_URL` env var not set on the server to match your deployed domain
 
 ---
 
 ## Security Considerations
 
-### Phase 1 (Current)
-
 **API Key Authentication:**
 
 - Simple header-based authentication (`X-API-Key`)
-- Suitable for initial development and demo
-- Protects against unauthorized access
-- API key should be rotated regularly
-
-**Limitations:**
-
-- Cannot identify individual users
-- No granular access control
-- Key compromise affects entire system
-- Single shared key for all users
+- Single shared key for all users — no per-user identity
 
 **Best Practices:**
 
@@ -1122,35 +581,8 @@ TLS is enforced at the infrastructure level (AWS ALB), not in the application co
 - Only allow specific trusted origins (never use wildcard `*`)
 - Use explicit origin list for development (localhost ports)
 - Set `FRONTEND_URL` environment variable for production origin
-- Validate origin list regularly
 - Different allowed origins for dev vs production environments
 
-### Phase 2+ (Future)
+**Production requirements:** HTTPS/TLS for all API traffic (mandatory for PHI), audit logging of patient data access, secure credential storage (AWS Secrets Manager), HIPAA compliance.
 
-**Planned Enhancements:**
-
-- **JWT Authentication with AWS Cognito**
-  - Token-based authentication
-  - User identification and session management
-  - Token expiration and refresh
-  - Integration with existing identity providers
-
-- **Role-Based Access Control (RBAC)**
-  - Different permission levels (doctor, nurse, admin, etc.)
-  - Granular access control per patient data
-  - API endpoint-level permissions
-
-- **Audit Logging**
-  - Track which user accessed which patient data
-  - HIPAA compliance support
-  - Immutable audit trail
-  - Query history per user
-
-**Production Requirements:**
-
-- HTTPS/TLS for all API traffic (mandatory for PHI)
-- API key or JWT token validation on every request
-- Audit logging of all patient data access
-- Secure credential storage (AWS Secrets Manager)
-- Regular security audits and penetration testing
-- Compliance with HIPAA security requirements
+Planned auth upgrades (JWT/Cognito, RBAC) are tracked in the longer-term backlog.
