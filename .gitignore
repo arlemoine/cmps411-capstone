@@ -1,12 +1,41 @@
-# Environment files
+# ==============================================================================
+# GLOBAL - All Components
+# ==============================================================================
+
+# Environment files (contain secrets - NEVER commit)
 .env
 .env.local
 .env.*.local
+infra/docker/.env
 
 # Temporary files (per project guidelines)
 temp_*
+seed-data-and-init/
 
-# Python
+# Personal context files (each developer maintains their own)
+CLAUDE.md
+
+# Logs
+*.log
+logs/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code
+.claude/
+
+# ==============================================================================
+# PYTHON - MCP Server, LLM Orchestrator
+# ==============================================================================
 __pycache__/
 *.py[cod]
 *$py.class
@@ -20,8 +49,14 @@ pip-log.txt
 pip-delete-this-directory.txt
 *.egg-info/
 .pytest_cache/
+htmlcov/
+.coverage
+.tox/
 
-# Node.js
+# ==============================================================================
+# NODE.JS - Chat UI
+# ==============================================================================
+
 node_modules/
 npm-debug.log*
 yarn-debug.log*
@@ -31,24 +66,28 @@ build/
 .vite/
 *.tsbuildinfo
 
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
+# ==============================================================================
+# DOCKER - Local Development
+# ==============================================================================
 
-# Claude Code
-.claude/
+docker-compose.override.yml
 
-# Logs
-*.log
-logs/
+# ==============================================================================
+# TERRAFORM - Infrastructure
+# ==============================================================================
 
-# Docker
-.dockerignore
+# Terraform state files (should be in remote backend in prod)
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/.terraform/
+infra/terraform/.terraform.lock.hcl
+infra/terraform/terraform.tfvars
 
-# OS
-Thumbs.db
-.DS_Store
+# ==============================================================================
+# AWS - Credentials and Config
+# ==============================================================================
+
+# AWS credentials (use AWS CLI profiles instead)
+.aws/credentials
+*.pem
+*.key
