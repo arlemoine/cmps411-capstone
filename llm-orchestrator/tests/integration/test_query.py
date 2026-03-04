@@ -1,7 +1,7 @@
 """Integration tests for POST /api/query.
 
-TDD cycle — the new behaviour tests will fail until main.py is wired up.
-The input-validation tests (400, 401) continue to pass throughout.
+Tests the endpoint contract (auth, validation, response schema) using a mocked
+QueryRouter so tests never hit real AWS or MCP server endpoints.
 """
 
 import re
@@ -10,23 +10,24 @@ from unittest.mock import AsyncMock, MagicMock
 
 from models import QueryResponse, Source
 from services.bedrock_service import BedrockServiceError
+from services.mcp_service import MCPServiceError
+from services.query_router import QueryRouterError
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture
-def mock_rag():
-    """A RAGService mock whose query() returns a canned successful response."""
+def mock_router():
+    """A QueryRouter mock whose process() returns a canned successful response."""
     source = Source(
         citation="[1]",
         type="rag",
         title="Doc",
-        uri="s3://bucket/doc.pdf",
         url="",
     )
     mock = MagicMock()
-    mock.query = AsyncMock(
+    mock.process = AsyncMock(
         return_value=QueryResponse(
             conversation_id="",  # endpoint fills this in
             response="Diabetes affects blood sugar regulation. [1]",
@@ -37,17 +38,17 @@ def mock_rag():
 
 
 @pytest.fixture
-def query_client(client, mock_rag):
-    """TestClient with app.state.rag_service replaced by a mock.
+def query_client(client, mock_router):
+    """TestClient with app.state.query_router replaced by a mock.
 
     Builds on the existing dev-mode 'client' fixture from conftest.py and
-    injects a mock RAGService so tests never hit real AWS endpoints.
+    injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
     """
     from main import app
 
-    app.state.rag_service = mock_rag
+    app.state.query_router = mock_router
     yield client
-    app.state.rag_service = None
+    app.state.query_router = None
 
 
 # ── Behaviour tests (require query_client) ────────────────────────────────────
@@ -97,15 +98,52 @@ class TestQueryEndpointBehaviour:
         assert second.status_code == 200
         assert second.json()["conversation_id"] == conv_id
 
-    def test_query_returns_502_when_rag_service_fails(self, query_client, mock_rag):
-        """A BedrockServiceError from the RAG service results in HTTP 502."""
-        mock_rag.query = AsyncMock(side_effect=BedrockServiceError("Bedrock unavailable"))
+    def test_query_returns_502_on_bedrock_error(self, query_client, mock_router):
+        """A BedrockServiceError from the router results in HTTP 502 with conversation_id."""
+        mock_router.process = AsyncMock(side_effect=BedrockServiceError("Bedrock unavailable"))
 
         response = query_client.post("/api/query", json={"query": "What is diabetes?"})
         assert response.status_code == 502
+        body = response.json()
+        assert "error" in body
+        assert "conversation_id" in body
+        assert body["conversation_id"].startswith("conv_")
+
+    def test_query_returns_502_on_mcp_error(self, query_client, mock_router):
+        """An MCPServiceError from the router results in HTTP 502 with conversation_id."""
+        mock_router.process = AsyncMock(side_effect=MCPServiceError("MCP unavailable"))
+
+        response = query_client.post("/api/query", json={"query": "Find patients"})
+        assert response.status_code == 502
+        body = response.json()
+        assert "error" in body
+        assert "conversation_id" in body
+        assert body["conversation_id"].startswith("conv_")
+
+    def test_query_returns_502_on_router_error(self, query_client, mock_router):
+        """A QueryRouterError from the router results in HTTP 502 with conversation_id."""
+        mock_router.process = AsyncMock(side_effect=QueryRouterError("Max iterations"))
+
+        response = query_client.post("/api/query", json={"query": "Problematic query"})
+        assert response.status_code == 502
+        body = response.json()
+        assert "error" in body
+        assert "conversation_id" in body
+        assert body["conversation_id"].startswith("conv_")
+
+    def test_query_returns_500_with_conversation_id_on_unexpected_error(self, query_client, mock_router):
+        """An unexpected exception returns 500 with conversation_id preserved."""
+        mock_router.process = AsyncMock(side_effect=RuntimeError("Something unexpected"))
+
+        response = query_client.post("/api/query", json={"query": "What is diabetes?"})
+        assert response.status_code == 500
+        body = response.json()
+        assert "error" in body
+        assert "conversation_id" in body
+        assert body["conversation_id"].startswith("conv_")
 
 
-# ── Input validation tests (use plain client — no RAG needed) ─────────────────
+# ── Input validation tests (use plain client — no router needed) ──────────────
 
 
 class TestQueryEndpointValidation:

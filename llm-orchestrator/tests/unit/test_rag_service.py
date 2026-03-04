@@ -1,15 +1,14 @@
-"""Unit tests for RAGService.
+"""Unit tests for RAGService (Phase 2 refactored interface).
 
-TDD cycle — these tests are written BEFORE the implementation.
-They will fail until src/services/rag_service.py is implemented.
+RAGService is now retrieval-only — it no longer generates responses.
+BedrockService dependency has been removed.
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from botocore.exceptions import ClientError
 
-from models import QueryResponse
-from services.bedrock_service import BedrockServiceError
+from models import Source
 from services.rag_service import RAGService, RAGServiceError
 
 
@@ -42,299 +41,214 @@ def make_mock_kb_client(chunks: list[dict] | None = None) -> MagicMock:
     return mock_client
 
 
-def make_mock_bedrock(response_text: str = "Based on the documents, diabetes is...") -> AsyncMock:
-    """Return a mock BedrockService whose invoke() returns response_text."""
-    mock = AsyncMock()
-    mock.invoke.return_value = response_text
-    return mock
+# ── Tests: RAGService.__init__ ────────────────────────────────────────────────
 
 
-# ── Tests ─────────────────────────────────────────────────────────────────────
+class TestRAGServiceInit:
+
+    def test_init_does_not_accept_bedrock_service(self):
+        """RAGService no longer takes a bedrock_service argument."""
+        import inspect
+        sig = inspect.signature(RAGService.__init__)
+        assert "bedrock_service" not in sig.parameters
+
+    def test_init_accepts_region_and_kb_id(self):
+        """RAGService accepts region and kb_id as required constructor args."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        assert service is not None
 
 
-class TestRAGServiceQuery:
+# ── Tests: retrieve() ─────────────────────────────────────────────────────────
 
-    async def test_query_returns_query_response(self):
-        """query() returns a QueryResponse instance."""
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(),
-        )
 
-        result = await service.query("What is diabetes?", [])
+class TestRAGServiceRetrieve:
 
-        assert isinstance(result, QueryResponse)
+    async def test_retrieve_returns_chunk_list(self):
+        """retrieve() returns a list of dicts with text and uri."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
 
-    async def test_query_response_has_text(self):
-        """query() populates the response field with the Bedrock model's output."""
-        service = RAGService(
-            bedrock_service=make_mock_bedrock("Diabetes is a metabolic disorder."),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(),
-        )
+        chunks = await service.retrieve("What is diabetes?")
 
-        result = await service.query("What is diabetes?", [])
+        assert isinstance(chunks, list)
+        assert len(chunks) == 2
+        assert "text" in chunks[0]
+        assert "uri" in chunks[0]
 
-        assert result.response == "Diabetes is a metabolic disorder."
+    async def test_retrieve_passes_query_to_kb(self):
+        """retrieve() passes the query text to the KB retrieve call."""
+        mock_client = make_mock_kb_client()
+        service = RAGService(region="us-east-1", kb_id="kb-test", client=mock_client)
 
-    async def test_query_builds_sources_from_chunks(self):
-        """query() converts KB retrieval results into Source objects."""
-        chunks = [{"text": "Clinical info about diabetes", "uri": "s3://bucket/file.pdf"}]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
+        await service.retrieve("Warfarin interactions")
 
-        result = await service.query("Tell me about diabetes", [])
+        call_kwargs = mock_client.retrieve.call_args.kwargs
+        assert call_kwargs["knowledgeBaseId"] == "kb-test"
+        assert call_kwargs["retrievalQuery"]["text"] == "Warfarin interactions"
 
-        assert len(result.sources) == 1
-        assert result.sources[0].type == "rag"
-        assert result.sources[0].title == "File"
+    async def test_retrieve_returns_empty_list_for_no_results(self):
+        """retrieve() returns [] when the KB finds no matching chunks."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client([]))
 
-    async def test_query_numbers_citations_sequentially(self):
-        """query() assigns [1], [2], [3]... citations to chunks in order."""
-        chunks = [
-            {"text": "Chunk one", "uri": "s3://bucket/a.pdf"},
-            {"text": "Chunk two", "uri": "s3://bucket/b.pdf"},
-            {"text": "Chunk three", "uri": "s3://bucket/c.pdf"},
-        ]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
+        chunks = await service.retrieve("Very obscure query")
 
-        result = await service.query("Query", [])
+        assert chunks == []
 
-        assert result.sources[0].citation == "[1]"
-        assert result.sources[1].citation == "[2]"
-        assert result.sources[2].citation == "[3]"
-
-    async def test_query_includes_context_in_prompt(self):
-        """query() embeds retrieved chunk text into the messages sent to Bedrock."""
-        chunks = [{"text": "Warfarin interacts with aspirin.", "uri": "s3://bucket/x.pdf"}]
-        mock_bedrock = make_mock_bedrock()
-        service = RAGService(
-            bedrock_service=mock_bedrock,
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
-
-        await service.query("What interacts with warfarin?", [])
-
-        # The chunk text must appear somewhere in the messages passed to invoke()
-        call_args = mock_bedrock.invoke.call_args
-        messages = call_args.kwargs.get("messages") or call_args.args[1]
-        full_text = " ".join(m["content"] for m in messages)
-        assert "Warfarin interacts with aspirin." in full_text
-
-    async def test_query_passes_conversation_history(self):
-        """query() includes prior conversation turns in the messages sent to Bedrock."""
-        mock_bedrock = make_mock_bedrock()
-        service = RAGService(
-            bedrock_service=mock_bedrock,
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(),
-        )
-        history = [
-            {"role": "user", "content": "What is insulin?"},
-            {"role": "assistant", "content": "Insulin is a hormone..."},
-        ]
-
-        await service.query("Follow-up question", history)
-
-        call_args = mock_bedrock.invoke.call_args
-        messages = call_args.kwargs.get("messages") or call_args.args[1]
-        roles = [m["role"] for m in messages]
-        assert "user" in roles
-        assert "assistant" in roles
-
-    async def test_query_handles_empty_kb_results(self):
-        """query() still returns a response when the KB finds no matching chunks."""
-        service = RAGService(
-            bedrock_service=make_mock_bedrock("I don't have specific information on that."),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks=[]),
-        )
-
-        result = await service.query("Very obscure question", [])
-
-        assert isinstance(result, QueryResponse)
-        assert result.sources == []
-
-    async def test_query_raises_rag_service_error_on_retrieve_failure(self):
-        """query() wraps KB ClientError in RAGServiceError (consistent error handling)."""
+    async def test_retrieve_raises_rag_service_error_on_client_error(self):
+        """retrieve() wraps KB ClientError in RAGServiceError."""
         mock_client = MagicMock()
         mock_client.retrieve.side_effect = ClientError(
             {"Error": {"Code": "ResourceNotFoundException", "Message": "KB not found"}},
             "Retrieve",
         )
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-bad",
-            client=mock_client,
-        )
+        service = RAGService(region="us-east-1", kb_id="kb-bad", client=mock_client)
 
         with pytest.raises(RAGServiceError):
-            await service.query("What is diabetes?", [])
+            await service.retrieve("What is diabetes?")
 
-    async def test_query_raises_on_bedrock_failure_after_retrieve(self):
-        """query() propagates BedrockServiceError when Bedrock fails after KB retrieval."""
-        mock_bedrock = AsyncMock()
-        mock_bedrock.invoke.side_effect = BedrockServiceError("Model unavailable")
-        service = RAGService(
-            bedrock_service=mock_bedrock,
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(),
-        )
 
-        with pytest.raises(BedrockServiceError):
-            await service.query("What is diabetes?", [])
+# ── Tests: format_tool_result() ───────────────────────────────────────────────
 
-    async def test_query_raises_on_malformed_kb_response(self):
-        """query() raises when a KB result is missing the expected 'text' field."""
-        mock_client = MagicMock()
-        mock_client.retrieve.return_value = {
-            "retrievalResults": [
-                {
-                    "content": {},  # missing 'text' key
-                    "location": {"s3Location": {"uri": "s3://bucket/doc.pdf"}},
-                }
-            ]
-        }
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=mock_client,
-        )
 
-        with pytest.raises(Exception):
-            await service.query("What is diabetes?", [])
+class TestRAGServiceFormatToolResult:
 
-    async def test_query_stores_source_uri(self):
-        """query() stores the S3 URI directly on the source."""
-        chunks = [{"text": "Some content", "uri": "s3://my-bucket/my-doc.pdf"}]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
-
-        result = await service.query("Query", [])
-
-        assert result.sources[0].uri == "s3://my-bucket/my-doc.pdf"
-
-    async def test_query_derives_title_from_uri(self):
-        """query() sets a human-readable title by parsing the filename."""
+    def test_format_tool_result_numbers_chunks_sequentially(self):
+        """format_tool_result() formats chunks as [1] text\\n[2] text..."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
         chunks = [
-            {"text": "Content", "uri": "s3://bucket/docs/diabetes_management_protocol.md"},
+            {"text": "First chunk", "uri": "s3://bucket/a.pdf"},
+            {"text": "Second chunk", "uri": "s3://bucket/b.pdf"},
         ]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
 
-        result = await service.query("Query", [])
+        result = service.format_tool_result(chunks)
 
-        assert result.sources[0].title == "Diabetes Management Protocol"
+        assert "[1] First chunk" in result
+        assert "[2] Second chunk" in result
 
-    async def test_query_title_preserves_acronyms(self):
-        """query() keeps all-uppercase words intact instead of lowercasing them."""
+    def test_format_tool_result_empty_chunks_returns_empty_string(self):
+        """format_tool_result() returns empty string when chunks list is empty."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+
+        result = service.format_tool_result([])
+
+        assert result == ""
+
+    def test_format_tool_result_single_chunk(self):
+        """format_tool_result() correctly formats a single chunk."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        chunks = [{"text": "Only chunk", "uri": "s3://bucket/doc.pdf"}]
+
+        result = service.format_tool_result(chunks)
+
+        assert result == "[1] Only chunk"
+
+
+# ── Tests: build_sources() ────────────────────────────────────────────────────
+
+
+class TestRAGServiceBuildSources:
+
+    def test_build_sources_returns_source_list(self):
+        """build_sources() converts chunks into Source objects."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        chunks = [{"text": "Content", "uri": "s3://bucket/file.pdf"}]
+
+        sources = service.build_sources(chunks)
+
+        assert len(sources) == 1
+        assert isinstance(sources[0], Source)
+        assert sources[0].type == "rag"
+
+    def test_build_sources_numbers_citations(self):
+        """build_sources() assigns [1], [2], [3]... citations to chunks in order."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
         chunks = [
-            {"text": "Content", "uri": "s3://bucket/docs/HIPAA_compliance_guide.pdf"},
+            {"text": "Chunk one", "uri": "s3://bucket/a.pdf"},
+            {"text": "Chunk two", "uri": "s3://bucket/b.pdf"},
         ]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
 
-        result = await service.query("Query", [])
+        sources = service.build_sources(chunks)
 
-        assert result.sources[0].title == "HIPAA Compliance Guide"
+        assert sources[0].citation == "[1]"
+        assert sources[1].citation == "[2]"
 
-    async def test_query_title_handles_missing_uri(self):
-        """query() produces an empty title gracefully when the URI is blank."""
-        chunks = [{"text": "Content", "uri": ""}]
-        service = RAGService(
-            bedrock_service=make_mock_bedrock(),
-            region="us-east-1",
-            kb_id="kb-123",
-            client=make_mock_kb_client(chunks),
-        )
+    def test_build_sources_derives_title_from_uri(self):
+        """build_sources() sets a human-readable title by parsing the filename."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        chunks = [{"text": "Content", "uri": "s3://bucket/docs/diabetes_management_protocol.md"}]
 
-        result = await service.query("Query", [])
+        sources = service.build_sources(chunks)
 
-        assert result.sources[0].title == ""
+        assert sources[0].title == "Diabetes Management Protocol"
+
+    def test_build_sources_preserves_acronyms_in_title(self):
+        """build_sources() keeps all-uppercase words intact."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        chunks = [{"text": "Content", "uri": "s3://bucket/docs/HIPAA_compliance_guide.pdf"}]
+
+        sources = service.build_sources(chunks)
+
+        assert sources[0].title == "HIPAA Compliance Guide"
+
+    def test_build_sources_empty_chunks_returns_empty_list(self):
+        """build_sources() returns [] for empty input."""
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+
+        sources = service.build_sources([])
+
+        assert sources == []
+
+
+# ── Tests: presigned URLs ─────────────────────────────────────────────────────
 
 
 class TestRAGServicePresignedUrls:
 
-    async def test_query_generates_presigned_url(self):
-        """query() sets a presigned HTTPS URL on each source."""
+    def test_build_sources_generates_presigned_url(self):
+        """build_sources() sets a presigned HTTPS URL on each source."""
         chunks = [{"text": "Content", "uri": "s3://my-bucket/my-doc.pdf"}]
         mock_s3 = MagicMock()
         mock_s3.generate_presigned_url.return_value = (
             "https://my-bucket.s3.amazonaws.com/my-doc.pdf?X-Amz-Signature=abc"
         )
         service = RAGService(
-            bedrock_service=make_mock_bedrock(),
             region="us-east-1",
             kb_id="kb-123",
             client=make_mock_kb_client(chunks),
             s3_client=mock_s3,
         )
 
-        result = await service.query("Query", [])
+        sources = service.build_sources(chunks)
 
-        assert result.sources[0].url.startswith("https://")
+        assert sources[0].url.startswith("https://")
 
-    async def test_query_url_is_empty_when_presign_fails(self):
-        """query() returns an empty url string when generate_presigned_url raises."""
+    def test_build_sources_url_is_empty_when_presign_fails(self):
+        """build_sources() returns empty url string when generate_presigned_url raises."""
         chunks = [{"text": "Content", "uri": "s3://my-bucket/my-doc.pdf"}]
         mock_s3 = MagicMock()
         mock_s3.generate_presigned_url.side_effect = Exception("Access denied")
         service = RAGService(
-            bedrock_service=make_mock_bedrock(),
             region="us-east-1",
             kb_id="kb-123",
             client=make_mock_kb_client(chunks),
             s3_client=mock_s3,
         )
 
-        result = await service.query("Query", [])
+        sources = service.build_sources(chunks)
 
-        assert result.sources[0].url == ""
+        assert sources[0].url == ""
 
-    async def test_query_url_is_empty_when_uri_is_blank(self):
-        """query() skips presigning and returns empty url when uri is blank."""
+    def test_build_sources_url_is_empty_when_uri_is_blank(self):
+        """build_sources() skips presigning and returns empty url when uri is blank."""
         chunks = [{"text": "Content", "uri": ""}]
         mock_s3 = MagicMock()
         service = RAGService(
-            bedrock_service=make_mock_bedrock(),
             region="us-east-1",
             kb_id="kb-123",
             client=make_mock_kb_client(chunks),
             s3_client=mock_s3,
         )
 
-        result = await service.query("Query", [])
+        sources = service.build_sources(chunks)
 
-        assert result.sources[0].url == ""
+        assert sources[0].url == ""
         mock_s3.generate_presigned_url.assert_not_called()
