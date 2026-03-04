@@ -5,9 +5,10 @@ All three service dependencies (BedrockService, RAGService, MCPService) are mock
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from models import ConverseResult, QueryResponse, Source, ToolRequest
+from services.mcp_service import MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
 
 
@@ -216,3 +217,103 @@ class TestQueryRouterProcess:
         citations = [s.citation for s in result.sources]
         assert citations == ["[1]", "[2]", "[3]"]
         assert result.sources[2].type == "mcp"
+
+
+class TestQueryRouterEdgeCases:
+    """Edge case tests covering list wrapping, empty results, dispatch failures, and error context."""
+
+    async def test_mcp_list_result_wrapped_in_dict(self):
+        """MCP tools that return a list get wrapped in {'results': [...]}."""
+        mcp = make_mock_mcp(tool_result=[{"id": "1"}, {"id": "2"}])
+        bedrock = make_mock_bedrock([
+            tool_use("get_patients_by_age", {"min_age": 60}),
+            end_turn("Found patients."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=mcp)
+
+        await router.process("Find elderly patients", [])
+
+        # Second converse() call should contain the wrapped list as a json toolResult
+        second_call_messages = bedrock.converse.call_args_list[1].args[1]
+        user_msg = [m for m in second_call_messages if m.get("role") == "user"][-1]
+        tool_result_block = user_msg["content"][0]["toolResult"]["content"][0]
+        assert "json" in tool_result_block
+        assert "results" in tool_result_block["json"]
+        assert isinstance(tool_result_block["json"]["results"], list)
+
+    async def test_mcp_dict_result_not_wrapped(self):
+        """MCP tools that return a dict are passed through without wrapping."""
+        mcp = make_mock_mcp(tool_result={"patient": {"id": "abc", "name": "John"}})
+        bedrock = make_mock_bedrock([
+            tool_use("get_patient_full_info", {"patient_id": "abc"}),
+            end_turn("Patient info."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=mcp)
+
+        await router.process("Get patient abc", [])
+
+        second_call_messages = bedrock.converse.call_args_list[1].args[1]
+        user_msg = [m for m in second_call_messages if m.get("role") == "user"][-1]
+        tool_result_block = user_msg["content"][0]["toolResult"]["content"][0]
+        assert "json" in tool_result_block
+        assert "patient" in tool_result_block["json"]
+        assert "results" not in tool_result_block["json"]
+
+    async def test_both_rag_and_mcp_return_empty(self):
+        """When both RAG and MCP return no data, RAG produces no sources and MCP source shows record_count=0."""
+        rag = make_mock_rag(chunks=[], tool_result_text="No relevant clinical documents found for this query.")
+        rag.build_sources.return_value = []
+
+        mcp = make_mock_mcp(tool_result=[])
+
+        multi_tool_result = ConverseResult(
+            stop_reason="tool_use",
+            tool_requests=[
+                ToolRequest(tool_use_id="toolu_01", name="search_clinical_documents", input={"query": "rare"}),
+                ToolRequest(tool_use_id="toolu_02", name="get_patients_by_age", input={}),
+            ],
+            raw_message={"role": "assistant", "content": []},
+        )
+        bedrock = make_mock_bedrock([
+            multi_tool_result,
+            end_turn("No information found."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=rag, mcp=mcp)
+
+        result = await router.process("Find rare condition", [])
+
+        assert result.response == "No information found."
+        # RAG produced no sources; MCP source still appears (tool was called) but with record_count=0
+        rag_sources = [s for s in result.sources if s.type == "rag"]
+        mcp_sources = [s for s in result.sources if s.type == "mcp"]
+        assert len(rag_sources) == 0
+        assert len(mcp_sources) == 1
+        assert mcp_sources[0].metadata["record_count"] == 0
+
+    async def test_dispatch_failure_propagates_through_gather(self):
+        """If one tool dispatch raises during gather, the exception propagates."""
+        mcp = MagicMock()
+        mcp.tool_definitions = [
+            {"toolSpec": {"name": "get_patients_by_age", "description": "...", "inputSchema": {"json": {}}}}
+        ]
+        mcp.call_tool = AsyncMock(side_effect=MCPServiceError("MCP server down"))
+
+        bedrock = make_mock_bedrock([
+            tool_use("get_patients_by_age", {"min_age": 60}),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=mcp)
+
+        with pytest.raises(MCPServiceError, match="MCP server down"):
+            await router.process("Find patients", [])
+
+    async def test_max_iterations_error_includes_tool_counts(self):
+        """QueryRouterError from MAX_ITERATIONS includes MCP and RAG call counts."""
+        always_tool_use = [
+            tool_use("get_patients_by_age", {}, f"toolu_{i:02d}")
+            for i in range(QueryRouter.MAX_ITERATIONS + 1)
+        ]
+        bedrock = make_mock_bedrock(always_tool_use)
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        with pytest.raises(QueryRouterError, match=r"MCP.*RAG"):
+            await router.process("Loop forever?", [])

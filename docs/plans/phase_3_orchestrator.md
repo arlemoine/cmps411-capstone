@@ -214,7 +214,7 @@ data: {"conversation_id": "conv_abc123def456", "sources": [...]}
 
 Tool events show only the tool **name** — never inputs or results — to avoid leaking PHI.
 
- ### Backend Changes
+### Backend Changes
 
 **`src/services/bedrock_service.py`:**
 
@@ -340,7 +340,7 @@ logger.info("audit", extra={
 })
 ```
 
-### Implementation
+### Audit Implementation
 
 **New file: `src/audit.py`**
 
@@ -367,7 +367,7 @@ FastAPI middleware that wraps every `/api/` request, captures timing, and logs o
 
 ### Endpoint
 
-```
+```text
 POST /api/documents/upload
 Content-Type: multipart/form-data
 
@@ -386,7 +386,7 @@ Response:
 }
 ```
 
-### Implementation
+### Endpoint Implementation
 
 **`src/services/document_service.py` (new):**
 

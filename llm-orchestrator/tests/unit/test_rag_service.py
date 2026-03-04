@@ -124,13 +124,13 @@ class TestRAGServiceFormatToolResult:
         assert "[1] First chunk" in result
         assert "[2] Second chunk" in result
 
-    def test_format_tool_result_empty_chunks_returns_empty_string(self):
-        """format_tool_result() returns empty string when chunks list is empty."""
+    def test_format_tool_result_empty_chunks_returns_no_results_message(self):
+        """format_tool_result() returns a descriptive message when chunks list is empty."""
         service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
 
         result = service.format_tool_result([])
 
-        assert result == ""
+        assert "No relevant clinical documents found" in result
 
     def test_format_tool_result_single_chunk(self):
         """format_tool_result() correctly formats a single chunk."""

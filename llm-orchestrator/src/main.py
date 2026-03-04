@@ -246,10 +246,13 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
     CORS errors when the actual issue is an internal server error.
     """
     logger.exception("Unhandled exception: %s", exc)
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Internal server error"},
-    )
+    content: dict = {"error": "Internal server error"}
+    if os.getenv("DEV_MODE", "").lower() == "true":
+        content["debug"] = {
+            "exception_type": type(exc).__name__,
+            "exception_message": str(exc),
+        }
+    return JSONResponse(status_code=500, content=content)
 
 # ── Auth Dependency ───────────────────────────────────────────────
 

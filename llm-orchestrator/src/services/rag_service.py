@@ -99,7 +99,7 @@ class RAGService:
         reference sources by number in its response.
         """
         if not chunks:
-            return ""
+            return "No relevant clinical documents found for this query."
         return "\n".join(f"[{i + 1}] {chunk['text']}" for i, chunk in enumerate(chunks))
 
     def build_sources(self, chunks: list[dict]) -> list[Source]:

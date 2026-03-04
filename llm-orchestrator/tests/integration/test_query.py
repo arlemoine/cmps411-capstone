@@ -166,3 +166,40 @@ class TestQueryEndpointValidation:
     def test_requires_auth(self, auth_client):
         response = auth_client.post("/api/query", json={"query": "What is diabetes?"})
         assert response.status_code == 401
+
+
+class TestGlobalExceptionHandler:
+    """Tests for the app-level catch-all exception handler."""
+
+    async def test_global_500_includes_debug_in_dev_mode(self):
+        """In DEV_MODE, the global 500 handler includes exception type and message."""
+        import os
+        os.environ["DEV_MODE"] = "true"
+        from main import global_exception_handler
+
+        exc = RuntimeError("test boom")
+        response = await global_exception_handler(None, exc)
+
+        assert response.status_code == 500
+        import json
+        body = json.loads(response.body)
+        assert body["error"] == "Internal server error"
+        assert body["debug"]["exception_type"] == "RuntimeError"
+        assert "test boom" in body["debug"]["exception_message"]
+
+    async def test_global_500_no_debug_without_dev_mode(self):
+        """Without DEV_MODE, the global 500 handler omits debug details."""
+        import os
+        os.environ.pop("DEV_MODE", None)
+        from main import global_exception_handler
+
+        exc = ValueError("secret details")
+        response = await global_exception_handler(None, exc)
+
+        import json
+        body = json.loads(response.body)
+        assert body["error"] == "Internal server error"
+        assert "debug" not in body
+
+        # Restore DEV_MODE for other tests
+        os.environ["DEV_MODE"] = "true"

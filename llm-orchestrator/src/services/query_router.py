@@ -114,10 +114,27 @@ class QueryRouter:
             # Append Claude's full raw_message to preserve conversation context
             messages.append(result.raw_message)
 
-            # Dispatch all tool calls in parallel; asyncio.gather preserves input order
-            dispatch_results = await asyncio.gather(
-                *[self._dispatch(tr) for tr in result.tool_requests]
+            tool_names = [tr.name for tr in result.tool_requests]
+            logger.warning(
+                "Iteration %d/%d: Claude requested %d tool(s) %s, no final response yet",
+                iteration + 1,
+                self.MAX_ITERATIONS,
+                len(result.tool_requests),
+                tool_names,
             )
+
+            # Dispatch all tool calls in parallel; asyncio.gather preserves input order.
+            # return_exceptions=True prevents one failure from cancelling sibling tasks.
+            dispatch_results = await asyncio.gather(
+                *[self._dispatch(tr) for tr in result.tool_requests],
+                return_exceptions=True,
+            )
+
+            # If any dispatch raised, log and re-raise the first exception
+            for r in dispatch_results:
+                if isinstance(r, Exception):
+                    logger.error("Tool dispatch failed during gather: %s", r)
+                    raise r
 
             # Collect source data from dispatch_results in guaranteed order
             for r in dispatch_results:
@@ -141,14 +158,10 @@ class QueryRouter:
                 })
             messages.append({"role": "user", "content": tool_result_content})
 
-            logger.debug(
-                "Iteration %d: dispatched %d tool(s), looping",
-                iteration + 1,
-                len(result.tool_requests),
-            )
-
         raise QueryRouterError(
-            f"Agentic loop did not produce a final response after {self.MAX_ITERATIONS} iterations"
+            f"Agentic loop did not produce a final response after {self.MAX_ITERATIONS} iterations. "
+            f"Tools called: {len(mcp_calls)} MCP, {len(rag_chunks_by_call)} RAG. "
+            f"Last stop_reason: {result.stop_reason}"
         )
 
     async def _dispatch(self, tr: ToolRequest) -> dict:
