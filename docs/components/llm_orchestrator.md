@@ -15,7 +15,7 @@ The LLM Orchestrator is the brain of the system. It receives queries from the Ch
 
 **Tech stack:** Python, FastAPI, boto3 (AWS SDK)
 
-**Status:** Phase 1 complete — Phase 2 (MCP tool integration) in progress
+**Status:** Phase 2 complete — agentic routing with MCP + RAG tool integration
 
 ## Setup
 
@@ -90,13 +90,15 @@ llm-orchestrator/
 │   └── services/
 │       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
-│       ├── mcp_service.py      # MCP HTTP client + tool registry (Phase 2 in progress)
-│       └── query_router.py     # Agentic orchestration loop (Phase 2 in progress)
+│       ├── mcp_service.py      # MCP HTTP client + tool registry
+│       └── query_router.py     # Agentic orchestration loop
 └── tests/
     ├── conftest.py
     ├── unit/
     │   ├── test_bedrock_service.py
     │   ├── test_rag_service.py
+    │   ├── test_mcp_service.py
+    │   ├── test_query_router.py
     │   ├── test_conversation_manager.py
     │   └── test_models.py
     └── integration/
@@ -154,18 +156,20 @@ If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is 
 | --- | --- | --- |
 | `BedrockServiceError` | `bedrock_service.py` | 502 (upstream error) |
 | `RAGServiceError` | `rag_service.py` | 502 (knowledge base retrieval error) |
+| `MCPServiceError` | `mcp_service.py` | 502 (patient data service error) |
+| `QueryRouterError` | `query_router.py` | 502 (query routing failed) |
 | Unhandled `Exception` | Any | 500 (internal server error) |
 | `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found) |
 | Pydantic validation failure | FastAPI / `models.py` | 400 (custom handler converts 422 → 400) |
 | Missing or invalid API key | `main.py:require_api_key` | 401 |
 | Rate limit exceeded | slowapi | 429 |
-| `rag_service is None` | `main.py` | 503 (service not configured) |
+| `query_router is None` | `main.py` | 503 (service not configured) |
 
-*Phase 2 additions:*
-
-| `MCPServiceError` | `mcp_service.py` | 502 (unrecoverable MCP error) |
+**Note for frontend:** Error responses from `POST /api/query` with status 500 or 502 include a `conversation_id` field alongside the `error` field. This allows the client to preserve the conversation and let the user retry. See [api_specification.md](../api_specification.md) for the `QueryErrorResponse` interface.
 
 All error responses include CORS headers via the global exception handler, ensuring browsers display the actual error instead of CORS policy errors.
+
+**Bedrock throttle retry:** `BedrockService.converse()` automatically retries `ThrottlingException` with exponential backoff (up to 3 attempts: 1s, 2s, 4s delays). Non-throttle errors raise immediately. This is transparent to callers.
 
 ### Testing
 
@@ -244,15 +248,7 @@ svc = BedrockService(region="us-east-1", model_id="test", client=mock_client)
 ```
 
 **Q: How do I handle Bedrock rate limits?**
-A: Implement exponential backoff retry logic:
-
-```python
-from tenacity import retry, stop_after_attempt, wait_exponential
-
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
-def call_bedrock(...):
-    # API call
-```
+A: This is handled automatically. `BedrockService.converse()` retries `ThrottlingException` with exponential backoff (3 attempts, 1s/2s/4s delays). Non-throttle errors raise `BedrockServiceError` immediately. No caller changes needed.
 
 **Q: What if both RAG and MCP return no results?**
 A: Return a helpful message: "I couldn't find information about that. Please try rephrasing your question."

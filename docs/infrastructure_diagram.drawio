@@ -1,0 +1,214 @@
+<mxfile host="app.diagrams.net" agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36" version="29.6.0">
+  <diagram id="infrastructure" name="Healthcare AI Infrastructure">
+    <mxGraphModel dx="1979" dy="1133" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1200" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=24;fontStyle=1" value="MedAI - Healthcare AI System&lt;div&gt;Infrastructure Architecture&lt;/div&gt;" vertex="1">
+          <mxGeometry height="40" width="600" x="500" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-section" parent="1" style="swimlane;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=16;fontStyle=1;startSize=40;" value="DEVELOPMENT ENVIRONMENT (Local Docker Compose)" vertex="1">
+          <mxGeometry height="400" width="700" x="40" y="195" as="geometry">
+            <mxRectangle height="40" width="460" x="40" y="100" as="alternateBounds" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="dev-laptop" parent="dev-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1" value="Developer Laptop" vertex="1">
+          <mxGeometry height="40" width="660" x="20" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="docker-compose" parent="dev-section" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1" value="Docker Compose" vertex="1">
+          <mxGeometry height="40" width="200" x="250" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-ui" parent="dev-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" value="Chat UI&#xa;:3000&#xa;(React + TS)" vertex="1">
+          <mxGeometry height="80" width="120" x="40" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-orch" parent="dev-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" value="LLM Orchestrator&#xa;:8000&#xa;(Python/FastAPI)" vertex="1">
+          <mxGeometry height="80" width="140" x="200" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-mcp" parent="dev-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" value="MCP Server&#xa;:8080&#xa;(Python/FastAPI)" vertex="1">
+          <mxGeometry height="80" width="140" x="380" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-db" parent="dev-section" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#f8cecc;strokeColor=#b85450;" value="PostgreSQL&#xa;:5432&#xa;(Container)" vertex="1">
+          <mxGeometry height="80" width="100" x="560" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-access" parent="dev-section" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=2" value="Access: http://localhost:3000" vertex="1">
+          <mxGeometry height="30" width="300" x="200" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="dev-purpose" parent="dev-section" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=2" value="Purpose: Local development, testing, debugging" vertex="1">
+          <mxGeometry height="30" width="340" x="180" y="350" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-dev-ui-orch" edge="1" parent="dev-section" source="dev-ui" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;startArrow=classic;startFill=1;" target="dev-orch">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-dev-orch-mcp" edge="1" parent="dev-section" source="dev-orch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;startArrow=classic;startFill=1;" target="dev-mcp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-dev-mcp-db" edge="1" parent="dev-section" source="dev-mcp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;startArrow=classic;startFill=1;" target="dev-db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="prod-section" parent="1" style="swimlane;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=16;fontStyle=1;startSize=40;" value="PRODUCTION ENVIRONMENT (AWS Cloud)" vertex="1">
+          <mxGeometry height="810" width="760" x="800" y="195" as="geometry" />
+        </mxCell>
+        <mxCell id="internet" parent="prod-section" style="ellipse;shape=cloud;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1" value="Internet Users" vertex="1">
+          <mxGeometry height="80" width="200" x="37.47" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="route53" parent="prod-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="Route 53&#xa;(DNS)" vertex="1">
+          <mxGeometry height="50" width="175" x="49.97" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="vpc" parent="prod-section" style="swimlane;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=14;fontStyle=1;startSize=30;" value="VPC (Virtual Private Cloud)" vertex="1">
+          <mxGeometry height="440" width="695" x="49.97" y="310" as="geometry" />
+        </mxCell>
+        <mxCell id="public-subnet" parent="vpc" style="swimlane;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;fontStyle=1;startSize=30;" value="Public Subnet" vertex="1">
+          <mxGeometry height="100" width="640" x="35" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="alb" parent="public-subnet" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="Application Load Balancer (ALB)&#xa;HTTPS / SSL Certificate" vertex="1">
+          <mxGeometry height="47" width="270" x="15" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="nat" parent="public-subnet" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;" value="NAT Gateway" vertex="1">
+          <mxGeometry height="45" width="140" x="490" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="private-subnet" parent="vpc" style="swimlane;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;fontStyle=1;startSize=30;" value="Private Subnet (ECS Fargate Services) " vertex="1">
+          <mxGeometry height="170" width="640" x="35" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="ecs-ui" parent="private-subnet" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1" value="ECS Service&#xa;Chat UI&#xa;(React Container)" vertex="1">
+          <mxGeometry height="100" width="140" x="40" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="ecs-orch" parent="private-subnet" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1" value="ECS Service&#xa;LLM Orchestrator&#xa;(Python Container)" vertex="1">
+          <mxGeometry height="100" width="140" x="250" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="ecs-mcp" parent="private-subnet" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1" value="ECS Service&#xa;MCP Server&#xa;(Python Container)" vertex="1">
+          <mxGeometry height="100" width="140" x="460" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-ui-orch-prod" edge="1" parent="private-subnet" source="ecs-ui" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;startArrow=classic;startFill=1;" target="ecs-orch">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-orch-mcp-prod" edge="1" parent="private-subnet" source="ecs-orch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;startArrow=classic;startFill=1;" target="ecs-mcp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="data-subnet" parent="vpc" style="swimlane;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;fontStyle=1;startSize=30;" value="Data Subnet" vertex="1">
+          <mxGeometry height="100" width="640" x="35" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="rds" parent="data-subnet" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1" value="&lt;span style=&quot;background-color: light-dark(rgb(255, 255, 255), rgb(51, 0, 0));&quot;&gt;RDS PostgreSQL&lt;br&gt;&lt;/span&gt;" vertex="1">
+          <mxGeometry height="50" width="140" x="250" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-2" edge="1" parent="vpc" source="alb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="ecs-ui" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="15" y="103" />
+              <mxPoint x="15" y="240" />
+            </Array>
+            <mxPoint x="1140" y="50" as="sourcePoint" />
+            <mxPoint x="1125" y="100" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="arrow-orch-bedrock" edge="1" parent="vpc" source="ecs-orch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0.013;entryY=0.898;entryDx=0;entryDy=0;startArrow=classic;startFill=1;entryPerimeter=0;" target="nat">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="475" y="215" />
+              <mxPoint x="475" y="120" />
+              <mxPoint x="527" y="120" />
+            </Array>
+            <mxPoint x="215" y="-30" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="prod-access" parent="prod-section" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=2;fontSize=12" value="Access: https://healthcare-ai.our-domain.com" vertex="1">
+          <mxGeometry height="30" width="300" x="224.97" y="750" as="geometry" />
+        </mxCell>
+        <mxCell id="prod-purpose" parent="prod-section" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=2;fontSize=12" value="Purpose: Production deployment for end users" vertex="1">
+          <mxGeometry height="30" width="300" x="230" y="780" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-internet-route53" edge="1" parent="prod-section" source="internet" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="route53">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-route53-alb" edge="1" parent="prod-section" source="route53" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" target="alb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow-mcp-rds" edge="1" parent="prod-section" source="ecs-mcp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" target="rds">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="614.97" y="705" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="secrets" parent="prod-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="AWS Secrets Manager&#xa;(DB Credentials, JWT)" vertex="1">
+          <mxGeometry height="50" width="180" x="564.97" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-12" edge="1" parent="prod-section" source="ecr" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" target="private-subnet">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="14.969999999999999" y="245" />
+              <mxPoint x="14.969999999999999" y="587" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ecr" parent="prod-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="ECR&#xa;(Container Registry)" vertex="1">
+          <mxGeometry height="50" width="175" x="49.97" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-4" edge="1" parent="prod-section" source="nat" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;exitX=0;exitY=0.25;exitDx=0;exitDy=0;startArrow=classic;startFill=1;" target="bedrock">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="524.97" y="401" />
+              <mxPoint x="524.97" y="250" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-8" edge="1" parent="prod-section" source="nat" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="cloudwatch">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="524.97" y="401" />
+              <mxPoint x="524.97" y="155" />
+            </Array>
+            <mxPoint x="514.97" y="140" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-13" parent="prod-section" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Container Deployments" vertex="1">
+          <mxGeometry height="20" width="135" x="72.47" y="270" as="geometry" />
+        </mxCell>
+        <mxCell id="bedrock" parent="prod-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="AWS Bedrock&#xa;(Claude, Embeddings)&#xa;RAG Knowledge Base" vertex="1">
+          <mxGeometry height="60" width="180" x="564.97" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="cloudwatch" parent="prod-section" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;fontStyle=1" value="CloudWatch&#xa;(Logs, Metrics, Alarms)" vertex="1">
+          <mxGeometry height="50" width="180" x="564.97" y="130" as="geometry" />
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-11" parent="prod-section" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Orchestrator Calls" vertex="1">
+          <mxGeometry height="20" width="120" x="594.97" y="280" as="geometry" />
+        </mxCell>
+        <mxCell id="4r1SQh70C6LLQiNvh4cZ-10" parent="prod-section" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Background Logging" vertex="1">
+          <mxGeometry height="20" width="120" x="594.97" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="deployment-arrow" edge="1" parent="1" source="dev-section" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;strokeWidth=3;strokeColor=#FF6B6B;fontStyle=1;fontSize=14;dashed=1;spacing=10;spacingLeft=18;spacingRight=18;" value="CI/CD Pipeline&#xa;(Terraform Provisioning)">
+          <mxGeometry relative="1" x="0.087" as="geometry">
+            <mxPoint x="-1" as="offset" />
+            <Array as="points">
+              <mxPoint x="390" y="665" />
+            </Array>
+            <mxPoint x="800" y="665" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="legend" parent="1" style="swimlane;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=14;fontStyle=1;startSize=30;" value="Legend" vertex="1">
+          <mxGeometry height="200" width="280" x="40" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-container" parent="legend" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" value="Container / Service" vertex="1">
+          <mxGeometry height="40" width="120" x="20" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-db" parent="legend" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#f8cecc;strokeColor=#b85450;" value="Database" vertex="1">
+          <mxGeometry height="50" width="80" x="20" y="95" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-aws" parent="legend" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#b1ddf0;strokeColor=#10739e;" value="AWS Service" vertex="1">
+          <mxGeometry height="30" width="120" x="20" y="155" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-desc1" parent="legend" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10" value="Containerized application" vertex="1">
+          <mxGeometry height="30" width="120" x="150" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-desc2" parent="legend" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10" value="Data storage" vertex="1">
+          <mxGeometry height="30" width="120" x="150" y="105" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-desc3" parent="legend" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10" value="Managed AWS service" vertex="1">
+          <mxGeometry height="30" width="120" x="150" y="155" as="geometry" />
+        </mxCell>
+        <mxCell id="footer" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=2;fontSize=11" value="Infrastructure managed via Terraform (IaC) | All containers stored in ECR | Auto-scaling enabled on ECS" vertex="1">
+          <mxGeometry height="30" width="800" x="400" y="1080" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

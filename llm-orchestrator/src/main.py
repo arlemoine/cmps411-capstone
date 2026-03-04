@@ -27,10 +27,13 @@ from models import (
     ConversationHistoryResponse,
     ErrorResponse,
     HealthResponse,
+    QueryErrorResponse,
     QueryRequest,
     QueryResponse,
 )
 from services.bedrock_service import BedrockService, BedrockServiceError
+from services.mcp_service import MCPService, MCPServiceError
+from services.query_router import QueryRouter, QueryRouterError
 from services.rag_service import RAGService, RAGServiceError
 
 # ── Constants ─────────────────────────────────────────────────────
@@ -124,17 +127,26 @@ async def lifespan(app: FastAPI):
         and not _is_placeholder(aws_secret_key)
     )
 
+    mcp_server_url = os.getenv("MCP_SERVER_URL", "http://mcp-server:8000")
+    mcp_svc = MCPService(base_url=mcp_server_url)
+    app.state.mcp_service = mcp_svc
+    logger.info("MCP service configured (url=%s)", mcp_server_url)
+
     if aws_configured:
         try:
             bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
-            app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
-            logger.info("RAG service initialized (model=%s, kb=%s)", bedrock_model_id, bedrock_kb_id)
+            rag_svc = RAGService(region=aws_region, kb_id=bedrock_kb_id)
+            app.state.query_router = QueryRouter(bedrock=bedrock_svc, rag=rag_svc, mcp=mcp_svc)
+            logger.info(
+                "Query router initialized (model=%s, kb=%s, mcp=%s)",
+                bedrock_model_id, bedrock_kb_id, mcp_server_url,
+            )
         except Exception as exc:
-            logger.error("Failed to initialize RAG service: %s", exc)
-            app.state.rag_service = None
-            logger.warning("RAG service initialization failed — query endpoint unavailable")
+            logger.error("Failed to initialize query router: %s", exc)
+            app.state.query_router = None
+            logger.warning("Query router initialization failed — query endpoint unavailable")
     else:
-        app.state.rag_service = None
+        app.state.query_router = None
         if bedrock_model_id or bedrock_kb_id:
             logger.warning(
                 "AWS credentials appear to be placeholder values — query endpoint unavailable. "
@@ -155,6 +167,7 @@ async def lifespan(app: FastAPI):
             await _cleanup_task
         except asyncio.CancelledError:
             pass
+        await app.state.mcp_service.close()
 
     logger.info("LLM Orchestrator shutting down")
 
@@ -233,10 +246,13 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
     CORS errors when the actual issue is an internal server error.
     """
     logger.exception("Unhandled exception: %s", exc)
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Internal server error"},
-    )
+    content: dict = {"error": "Internal server error"}
+    if os.getenv("DEV_MODE", "").lower() == "true":
+        content["debug"] = {
+            "exception_type": type(exc).__name__,
+            "exception_message": str(exc),
+        }
+    return JSONResponse(status_code=500, content=content)
 
 # ── Auth Dependency ───────────────────────────────────────────────
 
@@ -281,7 +297,8 @@ async def health_check() -> HealthResponse:
         400: {"model": ErrorResponse, "description": "Bad request"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
-        502: {"model": ErrorResponse, "description": "Upstream service error"},
+        500: {"model": QueryErrorResponse, "description": "Internal server error"},
+        502: {"model": QueryErrorResponse, "description": "Upstream service error"},
         503: {"model": ErrorResponse, "description": "Service unavailable"},
     },
 )
@@ -290,10 +307,10 @@ async def query_endpoint(
     request: Request,
     body: QueryRequest,
     _: None = Depends(require_api_key),
-) -> QueryResponse:
-    """Submit a query to the AI system (RAG via Bedrock Knowledge Base)."""
-    rag_service = request.app.state.rag_service
-    if rag_service is None:
+) -> QueryResponse | JSONResponse:
+    """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
+    router = request.app.state.query_router
+    if router is None:
         raise HTTPException(status_code=503, detail="Query service is not configured")
 
     conv_id = body.conversation_id or conversation_manager.create_conversation()
@@ -303,21 +320,44 @@ async def query_endpoint(
     except ValueError:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    conversation_manager.add_message(conv_id, "user", body.query)
-
     try:
-        result = await rag_service.query(body.query, history)
+        result = await router.process(body.query, history)
     except BedrockServiceError:
         logger.error("Bedrock upstream error for conversation %s", conv_id)
-        raise HTTPException(status_code=502, detail="Upstream AI service error")
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Upstream AI service error", "conversation_id": conv_id},
+        )
     except RAGServiceError as exc:
         logger.error("RAG service error for conversation %s: %s", conv_id, exc)
-        raise HTTPException(status_code=502, detail="Knowledge base retrieval error")
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Knowledge base retrieval error", "conversation_id": conv_id},
+        )
+    except MCPServiceError as exc:
+        logger.error("MCP service error for conversation %s: %s", conv_id, exc)
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Patient data service error", "conversation_id": conv_id},
+        )
+    except QueryRouterError as exc:
+        logger.error("Query router error for conversation %s: %s", conv_id, exc)
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Query routing failed", "conversation_id": conv_id},
+        )
     except Exception as exc:
         logger.exception("Unexpected error during query for conversation %s", conv_id)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        return JSONResponse(
+            status_code=500,
+            content={"error": "Internal server error", "conversation_id": conv_id},
+        )
 
+    # Persist the conversation with the new query and response
+    # Note that the request is added only after a successful 
+    # response from the router so we dont save failed queries
     result.conversation_id = conv_id
+    conversation_manager.add_message(conv_id, "user", body.query)
     conversation_manager.add_message(
         conv_id,
         "assistant",

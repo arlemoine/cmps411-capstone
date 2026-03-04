@@ -5,121 +5,168 @@ They will fail until src/services/bedrock_service.py is implemented.
 """
 
 import pytest
-from unittest.mock import MagicMock, patch
-from botocore.config import Config
+from unittest.mock import AsyncMock, MagicMock, patch
+
 from botocore.exceptions import ClientError
 
+from models import ConverseResult, ToolRequest
 from services.bedrock_service import BedrockService, BedrockServiceError
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# ── TestBedrockServiceConverse ─────────────────────────────────────
 
 
-def make_mock_client(response_text: str = "Test response") -> MagicMock:
-    """Return a mock boto3 bedrock-runtime client with a canned converse response."""
+def make_mock_converse_end_turn(text: str = "Here is the answer") -> MagicMock:
+    """Return a mock client whose converse() returns a canned end_turn response."""
     mock_client = MagicMock()
     mock_client.converse.return_value = {
+        "stopReason": "end_turn",
         "output": {
             "message": {
                 "role": "assistant",
-                "content": [{"text": response_text}],
+                "content": [{"text": text}],
             }
         },
-        "stopReason": "end_turn",
     }
     return mock_client
 
 
-# ── Tests ─────────────────────────────────────────────────────────────────────
+def make_mock_converse_tool_use(tool_requests: list[dict]) -> MagicMock:
+    """Return a mock client whose converse() returns a canned tool_use response.
+
+    tool_requests is a list of dicts with keys toolUseId, name, input.
+    """
+    mock_client = MagicMock()
+    mock_client.converse.return_value = {
+        "stopReason": "tool_use",
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [{"toolUse": tr} for tr in tool_requests],
+            }
+        },
+    }
+    return mock_client
 
 
-class TestBedrockServiceInvoke:
+class TestBedrockServiceConverse:
 
-    async def test_invoke_returns_text_response(self):
-        """invoke() extracts and returns the text content from the Bedrock response."""
-        mock_client = make_mock_client("Hello from Bedrock.")
+    async def test_converse_end_turn_returns_converse_result_with_text(self):
+        """converse() returns ConverseResult with stop_reason end_turn and the response text."""
+        mock_client = make_mock_converse_end_turn("Here is the answer")
         service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        result = await service.invoke("You are helpful.", [{"role": "user", "content": "Hi"}])
+        result = await service.converse("System.", [{"role": "user", "content": "Hello"}])
 
-        assert result == "Hello from Bedrock."
+        assert isinstance(result, ConverseResult)
+        assert result.stop_reason == "end_turn"
+        assert result.text == "Here is the answer"
 
-    async def test_invoke_passes_correct_model_id(self):
-        """invoke() passes the model ID configured at construction time to converse()."""
-        mock_client = make_mock_client()
-        service = BedrockService(region="us-east-1", model_id="my-model-id", client=mock_client)
+    async def test_converse_tool_use_returns_converse_result_with_tool_requests(self):
+        """converse() returns ConverseResult with tool_requests when stop_reason is tool_use."""
+        mock_client = make_mock_converse_tool_use([
+            {"toolUseId": "toolu_01", "name": "get_patients_by_age", "input": {"min_age": 60}}
+        ])
+        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        await service.invoke("System prompt.", [{"role": "user", "content": "Hello"}])
+        result = await service.converse("System.", [{"role": "user", "content": "Find patients"}])
+
+        assert isinstance(result, ConverseResult)
+        assert result.stop_reason == "tool_use"
+        assert len(result.tool_requests) == 1
+        tr = result.tool_requests[0]
+        assert isinstance(tr, ToolRequest)
+        assert tr.tool_use_id == "toolu_01"
+        assert tr.name == "get_patients_by_age"
+        assert tr.input == {"min_age": 60}
+
+    async def test_converse_passes_tool_config_as_tool_config_kwarg(self):
+        """converse() includes toolConfig in the Bedrock call when tool_config is provided."""
+        mock_client = make_mock_converse_end_turn()
+        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
+        tool_config = {"tools": [{"toolSpec": {"name": "my_tool"}}]}
+
+        await service.converse("System.", [{"role": "user", "content": "Hi"}], tool_config=tool_config)
 
         call_kwargs = mock_client.converse.call_args.kwargs
-        assert call_kwargs["modelId"] == "my-model-id"
+        assert call_kwargs["toolConfig"] == tool_config
 
-    async def test_invoke_formats_messages_correctly(self):
-        """invoke() converts {role, content} dicts to Bedrock's content-list format."""
-        mock_client = make_mock_client()
+    async def test_converse_omits_tool_config_when_none(self):
+        """converse() does not send toolConfig when tool_config=None."""
+        mock_client = make_mock_converse_end_turn()
         service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        await service.invoke(
-            "You are a health assistant.",
-            [{"role": "user", "content": "What is diabetes?"}],
-        )
+        await service.converse("System.", [{"role": "user", "content": "Hi"}])
 
         call_kwargs = mock_client.converse.call_args.kwargs
-        assert call_kwargs["messages"] == [
-            {"role": "user", "content": [{"text": "What is diabetes?"}]}
-        ]
+        assert "toolConfig" not in call_kwargs
 
-    async def test_invoke_formats_multi_turn_history(self):
-        """invoke() formats an alternating user/assistant conversation correctly."""
-        mock_client = make_mock_client()
+    async def test_converse_preformatted_list_content_passes_through_unchanged(self):
+        """converse() does not double-wrap messages that already have list content."""
+        mock_client = make_mock_converse_end_turn()
         service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        history = [
-            {"role": "user", "content": "First question"},
-            {"role": "assistant", "content": "First answer"},
-            {"role": "user", "content": "Follow-up question"},
+        pre_formatted = [
+            {"role": "user", "content": [{"toolResult": {"toolUseId": "toolu_01", "content": []}}]}
         ]
-        await service.invoke("System.", history)
+        await service.converse("System.", pre_formatted)
 
-        expected = [
-            {"role": "user", "content": [{"text": "First question"}]},
-            {"role": "assistant", "content": [{"text": "First answer"}]},
-            {"role": "user", "content": [{"text": "Follow-up question"}]},
-        ]
-        assert mock_client.converse.call_args.kwargs["messages"] == expected
+        sent = mock_client.converse.call_args.kwargs["messages"]
+        assert sent[0]["content"] == [{"toolResult": {"toolUseId": "toolu_01", "content": []}}]
 
-    async def test_invoke_passes_system_prompt(self):
-        """invoke() wraps the system prompt in Bedrock's system list format."""
-        mock_client = make_mock_client()
+    async def test_converse_string_content_converted_to_list_format(self):
+        """converse() wraps plain string content in [{"text": ...}] for Bedrock."""
+        mock_client = make_mock_converse_end_turn()
         service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        await service.invoke("Be helpful and concise.", [{"role": "user", "content": "Hi"}])
+        await service.converse("System.", [{"role": "user", "content": "plain text"}])
 
-        call_kwargs = mock_client.converse.call_args.kwargs
-        assert call_kwargs["system"] == [{"text": "Be helpful and concise."}]
+        sent = mock_client.converse.call_args.kwargs["messages"]
+        assert sent[0]["content"] == [{"text": "plain text"}]
 
-    async def test_invoke_raises_bedrock_service_error_on_client_error(self):
-        """invoke() wraps botocore ClientError in BedrockServiceError."""
-        mock_client = MagicMock()
-        mock_client.converse.side_effect = ClientError(
-            {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
-            "Converse",
-        )
-        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
-
-        with pytest.raises(BedrockServiceError):
-            await service.invoke("System.", [{"role": "user", "content": "Hello"}])
-
-    async def test_invoke_raises_on_missing_response_text(self):
-        """invoke() raises BedrockServiceError when the response has no text content."""
+    async def test_converse_raises_on_unknown_stop_reason(self):
+        """converse() raises BedrockServiceError for stop reasons other than end_turn/tool_use."""
         mock_client = MagicMock()
         mock_client.converse.return_value = {
-            "output": {"message": {"role": "assistant", "content": []}}
+            "stopReason": "max_tokens",
+            "output": {"message": {"role": "assistant", "content": [{"text": "..."}]}},
         }
         service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
         with pytest.raises(BedrockServiceError):
-            await service.invoke("System.", [{"role": "user", "content": "Hello"}])
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+    async def test_converse_end_turn_with_empty_content_returns_empty_text(self):
+        """converse() returns ConverseResult(text="") when end_turn has no text blocks."""
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": []}},
+        }
+        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
+
+        result = await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert isinstance(result, ConverseResult)
+        assert result.stop_reason == "end_turn"
+        assert result.text == ""
+
+    async def test_converse_raw_message_preserved_in_result(self):
+        """converse() stores the full assistant message dict in raw_message."""
+        raw_content = [
+            {"text": "Let me check..."},
+            {"toolUse": {"toolUseId": "toolu_01", "name": "get_patients_by_age", "input": {}}},
+        ]
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "stopReason": "tool_use",
+            "output": {"message": {"role": "assistant", "content": raw_content}},
+        }
+        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
+
+        result = await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert result.raw_message == {"role": "assistant", "content": raw_content}
 
     def test_default_client_uses_timeout_config(self):
         """BedrockService creates its boto3 client with connect and read timeouts."""
@@ -133,22 +180,78 @@ class TestBedrockServiceInvoke:
         assert cfg.connect_timeout == 5
         assert cfg.read_timeout == 60
 
-    async def test_invoke_strips_sources_from_history_messages(self):
-        """invoke() ignores 'sources' keys in history — Bedrock only needs role+content."""
-        mock_client = make_mock_client()
-        service = BedrockService(region="us-east-1", model_id="test-model", client=mock_client)
 
-        history_with_sources = [
-            {"role": "user", "content": "What drugs interact with warfarin?"},
-            {
-                "role": "assistant",
-                "content": "Several drugs interact with warfarin.",
-                "sources": [{"citation": "[1]", "type": "rag"}],
-            },
+# ── TestBedrockServiceThrottleRetry ──────────────────────────────
+
+
+def _make_client_error(code: str, message: str = "error") -> ClientError:
+    """Build a botocore ClientError with the given error code."""
+    return ClientError({"Error": {"Code": code, "Message": message}}, "Converse")
+
+
+_END_TURN_RESPONSE = {
+    "stopReason": "end_turn",
+    "output": {"message": {"role": "assistant", "content": [{"text": "OK"}]}},
+}
+
+
+class TestBedrockServiceThrottleRetry:
+
+    @patch("services.bedrock_service.asyncio.sleep", new_callable=AsyncMock)
+    async def test_converse_retries_on_throttling_then_succeeds(self, mock_sleep):
+        """Throttling on first attempt retries and succeeds on second."""
+        mock_client = MagicMock()
+        mock_client.converse.side_effect = [
+            _make_client_error("ThrottlingException"),
+            _END_TURN_RESPONSE,
         ]
-        await service.invoke("System.", history_with_sources)
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
 
-        sent_messages = mock_client.converse.call_args.kwargs["messages"]
-        for msg in sent_messages:
-            assert "sources" not in msg
-            assert isinstance(msg["content"], list)
+        result = await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert result.stop_reason == "end_turn"
+        assert result.text == "OK"
+        assert mock_client.converse.call_count == 2
+        mock_sleep.assert_awaited_once()
+        # Jittered delay should be in [0, base_delay * 2^0] = [0, 1.0]
+        actual_delay = mock_sleep.call_args.args[0]
+        assert 0 <= actual_delay <= 1.0
+
+    @patch("services.bedrock_service.asyncio.sleep", new_callable=AsyncMock)
+    async def test_converse_raises_after_all_retries_exhausted(self, mock_sleep):
+        """Raises BedrockServiceError after all retry attempts are throttled."""
+        mock_client = MagicMock()
+        mock_client.converse.side_effect = [
+            _make_client_error("ThrottlingException"),
+            _make_client_error("ThrottlingException"),
+            _make_client_error("ThrottlingException"),
+        ]
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        with pytest.raises(BedrockServiceError, match="throttled after 3 retries"):
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert mock_client.converse.call_count == 3
+        assert mock_sleep.await_count == 2  # sleeps between attempts 1→2 and 2→3
+
+    async def test_converse_does_not_retry_on_access_denied(self):
+        """AccessDeniedException raises immediately without retry."""
+        mock_client = MagicMock()
+        mock_client.converse.side_effect = _make_client_error("AccessDeniedException")
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        with pytest.raises(BedrockServiceError):
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert mock_client.converse.call_count == 1
+
+    async def test_converse_does_not_retry_on_validation_error(self):
+        """ValidationException raises immediately without retry."""
+        mock_client = MagicMock()
+        mock_client.converse.side_effect = _make_client_error("ValidationException")
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        with pytest.raises(BedrockServiceError):
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert mock_client.converse.call_count == 1

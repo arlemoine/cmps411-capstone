@@ -57,7 +57,6 @@ class TestSource:
             citation="[1]",
             type="rag",
             title="Clinical Guidelines Document",
-            uri="s3://bucket/clinical_guidelines_document.pdf",
             url="https://presigned-url",
         )
         assert source.citation == "[1]"
@@ -68,19 +67,17 @@ class TestSource:
             citation="[2]",
             type="mcp",
             title="Patient Labs",
-            uri="",
-            url="",
         )
         assert source.type == "mcp"
 
     def test_invalid_citation_no_brackets_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="1", type="rag", title="test", uri="", url="")
+            Source(citation="1", type="rag", title="test")
 
     def test_invalid_citation_nonnumeric_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="[abc]", type="rag", title="test", uri="", url="")
+            Source(citation="[abc]", type="rag", title="test")
 
     def test_invalid_source_type_raises(self):
         with pytest.raises(ValidationError):
-            Source(citation="[1]", type="database", title="test", uri="", url="")
+            Source(citation="[1]", type="database", title="test")

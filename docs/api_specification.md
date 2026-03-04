@@ -137,19 +137,68 @@ Content-Type: application/json
 - `query` (required): The user's question or prompt
 - `conversation_id` (optional): ID for multi-turn conversations. If omitted, a new ID is generated and returned. Generating a new conversation ID indicates the start of a new conversation. Subsequent queries with the same conversation ID will maintain context.
 
-**Response (Success):**
+**Response (RAG Only):**
 
 ```json
 {
   "conversation_id": "conv_abc123xyz",
-  "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg, recorded on January 15, 2024 [1]. According to current clinical guidelines, this is within the normal range for adults [2].",
+  "response": "According to current clinical guidelines, a blood pressure reading below 120/80 mmHg is considered normal for adults [1].",
   "sources": [
     {
       "citation": "[1]",
       "type": "rag",
       "title": "Clinical Guidelines For Hypertension Management 2024",
-      "uri": "s3://my-bucket/docs/clinical_guidelines_hypertension_2024.pdf",
-      "url": "https://presigned-s3-url..."
+      "url": "https://presigned-s3-url...",
+      "metadata": {}
+    }
+  ]
+}
+```
+
+**Response (MCP Only):**
+
+```json
+{
+  "conversation_id": "conv_abc123xyz",
+  "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg, recorded on January 15, 2024 [1].",
+  "sources": [
+    {
+      "citation": "[1]",
+      "type": "mcp",
+      "title": "get_patient_full_info",
+      "url": "",
+      "metadata": {
+        "input": {"patient_id": "12345"},
+        "record_count": 1
+      }
+    }
+  ]
+}
+```
+
+**Response (RAG + MCP):**
+
+```json
+{
+  "conversation_id": "conv_abc123xyz",
+  "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg [1]. According to current clinical guidelines, this is within the normal range for adults [2].",
+  "sources": [
+    {
+      "citation": "[1]",
+      "type": "mcp",
+      "title": "get_patient_full_info",
+      "url": "",
+      "metadata": {
+        "input": {"patient_id": "83756"},
+        "record_count": 1
+      }
+    },
+    {
+      "citation": "[2]",
+      "type": "rag",
+      "title": "Clinical Guidelines For Hypertension Management 2024",
+      "url": "https://presigned-s3-url...",
+      "metadata": {}
     }
   ]
 }
@@ -165,7 +214,9 @@ Content-Type: application/json
 }
 ```
 
-**Error Response:**
+**Error Responses:**
+
+Validation and auth errors return a simple error object:
 
 ```json
 {
@@ -173,15 +224,26 @@ Content-Type: application/json
 }
 ```
 
+Upstream failures (500, 502) include `conversation_id` so the client can retry on the same conversation:
+
+```json
+{
+  "error": "Upstream AI service error",
+  "conversation_id": "conv_abc123xyz"
+}
+```
+
+This is important for mid-conversation errors — the client should preserve the `conversation_id` and allow the user to retry their query without losing the conversation.
+
 **Status Codes:**
 
 - `200 OK` - Query processed successfully
-- `400 Bad Request` - Invalid request (empty query, invalid format)
-- `401 Unauthorized` - Missing or invalid API key
+- `400 Bad Request` - Invalid request (empty query, invalid format). Response: `{"error": "..."}`
+- `401 Unauthorized` - Missing or invalid API key. Response: `{"error": "..."}`
 - `429 Too Many Requests` - Rate limit exceeded
-- `500 Internal Server Error` - Server error
-- `502 Bad Gateway` - Upstream service (Bedrock/MCP) error
-- `503 Service Unavailable` - Service temporarily unavailable
+- `500 Internal Server Error` - Server error. Response: `{"error": "...", "conversation_id": "..."}`
+- `502 Bad Gateway` - Upstream service (Bedrock/MCP) error. Response: `{"error": "...", "conversation_id": "..."}`
+- `503 Service Unavailable` - Service not configured. Response: `{"error": "..."}`
 
 ---
 
@@ -223,7 +285,6 @@ X-API-Key: your-api-key-here
           "citation": "[1]",
           "type": "rag",
           "title": "Hypertension Management Protocol",
-          "uri": "s3://my-bucket/docs/hypertension_management_protocol.pdf",
           "url": "https://presigned-s3-url..."
         }
       ]
@@ -240,7 +301,6 @@ X-API-Key: your-api-key-here
           "citation": "[1]",
           "type": "rag",
           "title": "Lipid Management Guidelines",
-          "uri": "s3://my-bucket/docs/lipid_management_guidelines.pdf",
           "url": "https://presigned-s3-url..."
         }
       ]
@@ -309,8 +369,8 @@ export interface Source {
   citation: string;
   type: 'rag' | 'mcp';
   title: string;
-  uri: string;
   url: string;
+  metadata: Record<string, unknown>;
 }
 
 export interface QueryResponse {
@@ -321,6 +381,11 @@ export interface QueryResponse {
 
 export interface ErrorResponse {
   error: string;
+}
+
+export interface QueryErrorResponse {
+  error: string;
+  conversation_id: string;
 }
 
 export interface Message {
@@ -335,6 +400,17 @@ export interface ConversationHistoryResponse {
   message_count: number;
 }
 
+export class QueryError extends Error {
+  conversation_id?: string;
+  status: number;
+
+  constructor(message: string, status: number, conversationId?: string) {
+    super(message);
+    this.status = status;
+    this.conversation_id = conversationId;
+  }
+}
+
 export async function sendQuery(request: QueryRequest): Promise<QueryResponse> {
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: 'POST',
@@ -346,11 +422,13 @@ export async function sendQuery(request: QueryRequest): Promise<QueryResponse> {
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('Unauthorized: Invalid API key');
-    }
-    const errorData: ErrorResponse = await response.json();
-    throw new Error(errorData.error);
+    const errorData = await response.json();
+    // 500/502 errors include conversation_id so the user can retry
+    throw new QueryError(
+      errorData.error,
+      response.status,
+      errorData.conversation_id,
+    );
   }
 
   return response.json();
