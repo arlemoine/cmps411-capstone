@@ -17,7 +17,7 @@ cp .env.example .env
 docker compose up
 ```
 
-The database will automatically initialize with schema and 1,000 patient records on first startup.
+The database will automatically initialize with schema, 999 patient records, and VA-specific veteran data on first startup (~60 seconds).
 
 ## Resetting the Database
 
@@ -33,10 +33,18 @@ docker compose up       # Recreate with fresh data
 Connect to the database and check:
 
 ```bash
-docker exec -it capstone-database psql -U dev -d healthcare -c "SELECT COUNT(*) FROM patients;"
+docker exec capstone-database psql -U dev -d healthcare -c "SELECT COUNT(*) FROM patients;"
 ```
 
-Should return: 1000
+Should return: 999
+
+Verify VA data loaded:
+
+```bash
+docker exec capstone-database psql -U dev -d healthcare -c "SELECT COUNT(*) FROM military_service;"
+```
+
+Should return: 999
 
 ## Architecture
 
