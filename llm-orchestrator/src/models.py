@@ -4,6 +4,7 @@ Centralized here so main.py stays focused on routing/middleware,
 and so services can import shared types without circular dependencies.
 """
 
+from dataclasses import dataclass, field
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -32,8 +33,8 @@ class Source(BaseModel):
     citation: str = Field(..., pattern=r"^\[\d+\]$", examples=["[1]"])
     type: Literal["rag", "mcp"]
     title: str
-    uri: str
-    url: str
+    url: str = ""
+    metadata: dict = Field(default_factory=dict)
 
 
 class Message(BaseModel):
@@ -75,3 +76,40 @@ class ErrorResponse(BaseModel):
     """Standard error response body."""
 
     error: str
+
+
+class QueryErrorResponse(BaseModel):
+    """Error response for POST /api/query — preserves conversation_id."""
+
+    error: str
+    conversation_id: str
+
+
+# ── Internal Dataclasses (not part of the API contract) ───────────
+
+
+@dataclass
+class ToolRequest:
+    """A single tool call requested by Claude in a tool_use response."""
+
+    tool_use_id: str
+    name: str
+    input: dict
+
+
+@dataclass
+class ConverseResult:
+    """Structured result from BedrockService.converse().
+
+    stop_reason is "end_turn" when Claude has produced a final answer.
+    stop_reason is "tool_use" when Claude wants to call one or more tools.
+
+    raw_message is the full assistant message dict from Bedrock's response.
+    It must be appended verbatim to the messages list before sending tool
+    results back so that Claude has proper conversation context.
+    """
+
+    stop_reason: str
+    text: str = ""
+    tool_requests: list["ToolRequest"] = field(default_factory=list)
+    raw_message: dict = field(default_factory=dict)
