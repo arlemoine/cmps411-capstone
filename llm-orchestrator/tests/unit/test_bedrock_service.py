@@ -212,7 +212,10 @@ class TestBedrockServiceThrottleRetry:
         assert result.stop_reason == "end_turn"
         assert result.text == "OK"
         assert mock_client.converse.call_count == 2
-        mock_sleep.assert_awaited_once_with(1.0)
+        mock_sleep.assert_awaited_once()
+        # Jittered delay should be in [0, base_delay * 2^0] = [0, 1.0]
+        actual_delay = mock_sleep.call_args.args[0]
+        assert 0 <= actual_delay <= 1.0
 
     @patch("services.bedrock_service.asyncio.sleep", new_callable=AsyncMock)
     async def test_converse_raises_after_all_retries_exhausted(self, mock_sleep):

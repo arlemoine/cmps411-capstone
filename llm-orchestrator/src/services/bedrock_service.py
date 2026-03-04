@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import random
 
 import boto3
 from botocore.config import Config
@@ -14,7 +15,7 @@ logger = logging.getLogger("orchestrator.bedrock")
 _BEDROCK_CONFIG = Config(connect_timeout=5, read_timeout=60)
 
 _MAX_RETRIES = 3
-_RETRY_BASE_DELAY = 1.0  # seconds; doubles each retry (1s, 2s, 4s)
+_RETRY_BASE_DELAY = 1.0  # seconds; full jitter over [0, base * 2^attempt]
 
 
 class BedrockServiceError(Exception):
@@ -84,7 +85,8 @@ class BedrockService:
                     raise BedrockServiceError(f"Bedrock API error: {exc}") from exc
                 last_exc = exc
                 if attempt < _MAX_RETRIES - 1:
-                    delay = _RETRY_BASE_DELAY * (2 ** attempt)
+                    max_delay = _RETRY_BASE_DELAY * (2 ** attempt)
+                    delay = random.uniform(0, max_delay)
                     logger.warning(
                         "Bedrock throttled (attempt %d/%d), retrying in %.1fs",
                         attempt + 1, _MAX_RETRIES, delay,
