@@ -14,11 +14,11 @@ The web interface where users interact with the system. Runs on port 3000 locall
 
 ### LLM Orchestrator (Python/FastAPI)
 
-Routes user queries to either AWS Bedrock (for AI/RAG queries) or MCP Server (for database queries). Runs on port 8000 locally.
+Routes user queries to either AWS Bedrock (for AI/RAG queries) or MCP Server (for database queries). Runs on port 8080 locally.
 
 ### MCP Server (Python/FastAPI)
 
-Provides safe, scoped access to patient data through predefined tools. Runs on port 8080 locally.
+Provides safe, scoped access to patient data through predefined tools. Runs on port 8000 locally.
 
 ### PostgreSQL Container
 

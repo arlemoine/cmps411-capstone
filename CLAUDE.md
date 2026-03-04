@@ -193,16 +193,27 @@ These epics organize the parallel development focuses by showing how work is div
 
 ## MCP Tools
 
-Potential clinical query tools to implement:
+11 tools implemented on the MCP server (`http://mcp-server:8000/tools/`):
 
-- Patient demographics/search
-- Medications per patient
-- Lab results per patient
-- Encounters/visits history
-- Patients missing checkups
-- Aggregate statistics by condition
-- Medication conflict detection
-- Recent prescriptions or changes
+**Patient Lookup:**
+
+- `get_all_patients` — list all patients (with optional limit)
+- `get_patients_by_age` — search by age range, gender, state
+- `get_patient_full_info/{patient_id}` — comprehensive patient record (demographics, meds, labs, diagnoses, vitals, VA eligibility)
+
+**VA Service-Connected Care:**
+
+- `get_patient_sc_disabilities/{patient_id}` — rated disabilities and combined percentage
+- `get_veteran_military_summary/{patient_id}` — service history, exposures, VA eligibility
+- `search_veterans_by_exposure` — find veterans by exposure type (Agent Orange, burn pits, etc.)
+- `search_veterans_by_condition_exposure` — veterans with both a diagnosis and an exposure
+- `check_presumptive_eligibility/{patient_id}` — check if diagnoses qualify for presumptive service connection
+
+**Care Coordination:**
+
+- `find_high_priority_veterans_overdue` — high-priority veterans overdue for visits
+- `get_sc_determination_queue` — encounters pending service-connection review
+- `get_sc_clinical_reminders` — overdue/due clinical reminders for SC follow-up
 
 Each tool:
 
