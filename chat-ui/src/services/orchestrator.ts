@@ -7,8 +7,11 @@
 export interface Source {
   citation: string;
   type: 'rag' | 'mcp';
-  description: string;
-  metadata: Record<string, any>;
+  description?: string;
+  title?: string;
+  uri?: string;
+  url?: string;
+  metadata?: Record<string, any>;
 }
 
 export interface QueryRequest {

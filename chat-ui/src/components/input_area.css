@@ -2,14 +2,13 @@
   display: flex;
   gap: 0.5rem;
   padding: 1rem;
-  background: light-dark(white, black);
-  border-top: 1px solid #ddd;
+  background: light-dark(rgb(161, 161, 161), black);
 }
 
 .input-area input {
   flex: 1;
   padding: 0.75rem;
-  border: 2px solid #ddd;
+  border: 3px solid light-dark(#323232, #f5f5f5);
   border-radius: 8px;
   font-size: 1rem;
   transition: border-color 0.2s;
