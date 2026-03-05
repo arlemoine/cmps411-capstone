@@ -3,6 +3,7 @@ import './App.css'
 import { sendQuery, Source } from './services/orchestrator'
 import logo from './assets/medai-dark-logo.png'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 interface Message {
   text: string;
@@ -232,7 +233,7 @@ if (!isLoggedIn) {
               messages.map((msg, idx) => (
                 <div key={idx} className={`message ${msg.sender}`}>
                   <div className="message-content">
-                    <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> <Markdown>{msg.text}</Markdown>
+                    <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> <Markdown remarkPlugins={[remarkGfm]}>{msg.text}</Markdown>
                   </div>
                   {msg.sources && msg.sources.length > 0 && (
                     <div className="sources">

@@ -237,6 +237,39 @@ body{
   border-radius: 16px 16px 16px 4px;
 }
 
+/* Markdown table styles */
+.message-content table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.message-content th,
+.message-content td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.message-content th {
+  background: rgba(0, 181, 216, 0.08);
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 2px solid var(--accent);
+}
+
+.message-content tr:last-child td {
+  border-bottom: none;
+}
+
+.message-content tr:hover td {
+  background: rgba(0, 0, 0, 0.02);
+}
+
 .sources{
   margin-top: 8px;
   padding: 10px 12px;
