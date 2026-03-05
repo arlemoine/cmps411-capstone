@@ -111,8 +111,7 @@ async def find_high_priority_veterans_overdue(
         action="find_high_priority_veterans_overdue",
         resource="va_eligibility",
         patient_id=None,
-        success=True,
-        details=f"priority_group={priority_group}, count={len(overdue_veterans)}"
+        success=True
     )
 
     return overdue_veterans

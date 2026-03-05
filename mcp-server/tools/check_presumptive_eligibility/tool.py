@@ -110,8 +110,7 @@ async def check_presumptive_eligibility(
         action="check_presumptive_eligibility",
         resource="presumptive_conditions",
         patient_id=patient_id,
-        success=True,
-        details=f"matches={len(matches)}"
+        success=True
     )
 
     return matches

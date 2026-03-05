@@ -98,8 +98,7 @@ async def get_sc_determination_queue(
         action="get_sc_determination_queue",
         resource="service_connection_determinations",
         patient_id=None,
-        success=True,
-        details=f"status={review_status}, count={len(queue_items)}"
+        success=True
     )
 
     return queue_items

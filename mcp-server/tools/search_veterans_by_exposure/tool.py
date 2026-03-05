@@ -95,8 +95,7 @@ async def search_veterans_by_exposure(
         action="search_veterans_by_exposure",
         resource="special_authorities",
         patient_id=None,
-        success=True,
-        details=f"exposure_type={exposure_type}, count={len(veterans)}"
+        success=True
     )
 
     return veterans
