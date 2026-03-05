@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import { sendQuery, Source } from './services/orchestrator'
-import InputArea from './components/input_area'
+import logo from './assets/medai-dark-logo.png'
 import Markdown from 'react-markdown'
 
 interface Message {
@@ -15,6 +15,76 @@ function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [conversationId, setConversationId] = useState<string | undefined>(undefined)
   const [isLoading, setIsLoading] = useState(false)
+  const [preview, setPreview] = useState<string | ArrayBuffer | null>(null);
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [loginError, setLoginError] = useState<string | null>(null)
+  const [isStreaming, setIsStreaming] = useState(false)
+
+  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
+
+  const streamIntoLastAiMessage = async (fullText: string) => {
+    setIsStreaming(true)
+    try {
+      const delay = 12
+
+      for (let i = 0; i < fullText.length; i++) {
+        const ch = fullText[i]
+
+        setMessages(prev => {
+          const next = [...prev]
+          const lastIdx = next.length - 1
+          if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
+            next[lastIdx] = {
+              ...next[lastIdx],
+              text: next[lastIdx].text + ch
+            }
+          }
+          return next
+        })
+
+        if (ch !== ' ') await sleep(delay)
+      }
+    } finally {
+      setIsStreaming(false)
+    }
+  }
+
+  useEffect(() => {
+    const saved = localStorage.getItem('demo_auth') === '1'
+    setIsLoggedIn(saved)
+  }, [])
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoginError(null)
+
+    // Accept anything but prevents empty logins
+    if (!username.trim() || !password.trim()) {
+      setLoginError('Please enter both username and password.')
+      return
+    }
+
+    // Simulate login success
+    localStorage.setItem('demo_auth', '1')
+    localStorage.setItem('demo_username', username.trim())
+    setIsLoggedIn(true)
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem('demo_auth')
+    localStorage.removeItem('demo_username')
+
+    // Clear chat state on logout
+    setMessages([])
+    setConversationId(undefined)
+    setMessage('')
+    setPreview(null)
+    setUsername('')
+    setPassword('')
+    setIsLoggedIn(false)
+  }
 
   const handleSend = async () => {
     if (message.trim() && !isLoading) {
@@ -22,7 +92,7 @@ function App() {
       setMessages([...messages, { text: userMessage, sender: 'user' }])
       setMessage('')
       setIsLoading(true)
-      
+
 
       try {
         const response = await sendQuery(userMessage, conversationId)
@@ -34,13 +104,16 @@ function App() {
 
         // Add AI response with sources
         setMessages(prev => [...prev, {
-          text: response.response,
+          text: '',
           sender: 'ai',
           sources: response.sources
         }])
+
+        await streamIntoLastAiMessage(response.response)
+
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : 'Failed to get response'
-    
+
         setMessages(prev => [...prev, {
           text: `Error: ${errorMessage}`,
           sender: 'ai'
@@ -51,60 +124,185 @@ function App() {
     }
   }
 
+  const handleOnChange = (e: React.FormEvent<HTMLInputElement>) => {
+    const target = e.target as HTMLInputElement & {
+      files: FileList;
+    }
+
+
+    const file = new FileReader;
+
+    file.onload = function() {
+      setPreview(file.result);
+    }
+    file.readAsDataURL(target.files[0])
+}
+
+
+if (!isLoggedIn) {
+  return (
+    <div className="auth-page">
+      <div className="auth-card card">
+        <img src={logo} alt="MedAI" style={{ maxWidth: 200, margin: '0 auto 32px', display: 'block' }} />
+        <h2 className="auth-title">Healthcare Chat</h2>
+        <p className="auth-subtitle">Please enter your credentials to continue</p>
+
+        <form onSubmit={handleLogin} className="auth-form">
+          <div className="field">
+            <span>Username</span>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Enter username"
+              autoComplete='username'
+            />
+          </div>
+          <div className="field">
+            <span>Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter password"
+              autoComplete='current-password'
+            />
+          </div>
+          {loginError && (
+            <div className="error">
+              <strong>Error:</strong> {loginError}
+            </div>
+          )}
+
+          <button type="submit" className="btn btn-primary">Sign In</button>
+        </form>
+      </div>
+    </div>
+  )
+}
+  const displayName = localStorage.getItem('demo_username') || 'User'
+
   return (
     <div className="app">
-      <header className="header">
-        <h1>MedAI</h1>
-        <p>CMPS 411 Capstone Project - v0.1</p>
-      </header>
-
-      <div className="chat-container">
-        <div className="messages">
-          {messages.length === 0 ? (
-            <div className="empty-state">
-              <p>Welcome! Ask a question about healthcare documents or patient data.</p>
-              <p>Connected to LLM Orchestrator (RAG + MCP)</p>
-            </div>
-          ) : (
-            messages.map((msg, idx) => (
-              <div key={idx} className={`message ${msg.sender}`}>
-                <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong><Markdown>{msg.text}</Markdown>
-                {msg.sources && msg.sources.length > 0 && (
-                  <div className="sources">
-                    <strong>Sources:</strong>
-                    <ul>
-                      {msg.sources.map((source, sourceIdx) => (
-                        <li key={sourceIdx}>
-                          {source.url ? (
-                            <a href={source.url} target="_blank" rel="noopener noreferrer">
-                              {source.citation}
-                            </a>
-                          ) : (
-                            source.citation
-                          )}
-                          {' '}[{source.type.toUpperCase()}]
-                          {source.title && ` - ${source.title}`}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-          {isLoading && (
-            <div className="message ai loading">
-              <strong>MedAI:</strong> <em>Thinking...</em>
-            </div>
-          )}
+      {/* Left Sidebar */}
+      <aside className="sidebar card">
+        <div className="sidebar-section">
+          <img src={logo} alt="MedAI" className="sidebar-logo" />
+          <div className="sidebar-subtitle">Healthcare Chat</div>
         </div>
-        <InputArea
-          message={message}
-          onMessageChange={setMessage}
-          onSend={handleSend}
-          isLoading={isLoading}
-        />
-      </div>
+
+        <div className="sidebar-section">
+          <button className="btn btn-primary btn-new-chat">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 2v12M2 8h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+            </svg>
+            New Chat
+          </button>
+        </div>
+
+        <div className="sidebar-section chat-history">
+          <div className="chat-history-title">Recent Chats</div>
+          <div className="chat-history-list">
+            <div className="chat-history-item">Example conversation</div>
+            <div className="chat-history-item">Patient Summary</div>
+            <div className="chat-history-item">Clinical Question</div>
+          </div>
+        </div>
+
+        <div className="sidebar-section sidebar-user card">
+          <div className="user-info">
+            <span className="muted">Logged in as</span>
+            <span className="pill">{displayName}</span>
+          </div>
+          <button onClick={handleLogout} className="btn btn-ghost btn-logout">Logout</button>
+        </div>
+      </aside>
+
+      {/* Right Main Content */}
+      <main className="main">
+        <div className="chat-wrapper">
+          <div className="messages-container card">
+            {messages.length === 0 ? (
+              <div className="empty-state">
+                <p><strong>Welcome to Healthcare AI Chat</strong></p>
+                <p>Ask questions about healthcare documents or patient data</p>
+                <p className="muted">Connected to LLM Orchestrator (RAG + MCP)</p>
+              </div>
+            ) : (
+              messages.map((msg, idx) => (
+                <div key={idx} className={`message ${msg.sender}`}>
+                  <div className="message-content">
+                    <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> <Markdown>{msg.text}</Markdown>
+                  </div>
+                  {msg.sources && msg.sources.length > 0 && (
+                    <div className="sources">
+                      <strong>Sources:</strong>
+                      <ul>
+                        {msg.sources.map((source, sourceIdx) => (
+                          <li key={sourceIdx}>
+                            {source.url ? (
+                              <a href={source.url} target="_blank" rel="noopener noreferrer">
+                                {source.citation}
+                              </a>
+                            ) : (
+                              source.citation
+                            )}
+                            {' '}[{source.type.toUpperCase()}]
+                            {source.title && ` - ${source.title}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+            {isLoading && !isStreaming && (
+              <div className="message ai">
+                <div className="message-content">
+                  <strong>AI:</strong> <em>Thinking...</em>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {preview && (
+            <div className="preview">
+              <img src={preview as string} alt="Upload preview" />
+            </div>
+          )}
+
+          <div className="input-container card">
+            <div className="input-row">
+              <input
+                type="text"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && !isLoading && !isStreaming && handleSend()}
+                placeholder="Type a message..."
+                disabled={isLoading || isStreaming}
+                className="message-input"
+              />
+              <label htmlFor="file" className="icon-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+                </svg>
+                <input
+                  id="file"
+                  type="file"
+                  name="image"
+                  onChange={handleOnChange}
+                />
+              </label>
+              <button onClick={handleSend} className="btn btn-send" disabled={isLoading || isStreaming}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
     </div>
   )
 }

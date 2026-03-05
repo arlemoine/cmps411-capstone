@@ -96,8 +96,7 @@ async def get_sc_clinical_reminders(
         action="get_sc_clinical_reminders",
         resource="clinical_reminders",
         patient_id=None,
-        success=True,
-        details=f"status={status}, count={len(reminders)}"
+        success=True
     )
 
     return reminders

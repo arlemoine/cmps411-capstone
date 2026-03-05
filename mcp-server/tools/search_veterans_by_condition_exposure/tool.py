@@ -89,8 +89,7 @@ async def search_veterans_by_condition_exposure(
         action="search_veterans_by_condition_exposure",
         resource="diagnoses",
         patient_id=None,
-        success=True,
-        details=f"exposure={exposure_type}, icd10={icd10_prefix}, count={len(matches)}"
+        success=True
     )
 
     return matches
