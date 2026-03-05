@@ -1,0 +1,43 @@
+name: search_veterans_by_exposure
+description: Find veterans by exposure type (Agent Orange, burn pits, Camp Lejeune) for presumptive condition screening
+version: 1.0.0
+category: va_eligibility
+
+required_roles:
+  - provider
+  - eligibility_specialist
+
+endpoints:
+  - name: search_veterans_by_exposure
+    path: /tools/search_veterans_by_exposure
+    method: GET
+    description: Search for veterans with specific exposure types
+
+input_schema:
+  search_veterans_by_exposure:
+    exposure_type:
+      type: string
+      required: true
+      options: ["AGENT_ORANGE", "TOXIC_AIRBORNE_HAZARDS", "CAMP_LEJEUNE", "IONIZING_RADIATION", "COMBAT_VETERAN", "POW", "MST"]
+      description: Type of exposure to search for
+      example: "AGENT_ORANGE"
+
+    verified_only:
+      type: boolean
+      required: false
+      default: false
+      description: Only return verified exposures
+      example: false
+
+    limit:
+      type: integer
+      required: false
+      default: 50
+      max: 200
+      description: Maximum number of results
+      example: 50
+
+use_cases:
+  - "Find all veterans with Agent Orange exposure"
+  - "Identify burn pit veterans for PACT Act outreach"
+  - "Search Camp Lejeune veterans for presumptive condition screening"

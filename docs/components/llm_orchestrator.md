@@ -15,7 +15,7 @@ The LLM Orchestrator is the brain of the system. It receives queries from the Ch
 
 **Tech stack:** Python, FastAPI, boto3 (AWS SDK)
 
-**Status:** 🔄 Phase 1 in progress — RAG query endpoint complete, MCP integration upcoming
+**Status:** Phase 2 complete — agentic routing with MCP + RAG tool integration
 
 ## Setup
 
@@ -55,11 +55,13 @@ This allows parallel development — frontend and MCP teams can work locally wit
 Once you have AWS access:
 
 1. Update `infra/docker/.env` with real AWS credentials and Knowledge Base ID:
+
    ```bash
-   AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+   AWS_ACCESS_KEY_ID=EXAMPLEAIOSFODNN7
    AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
    BEDROCK_KB_ID=kb-abc123def456
    ```
+
 2. Restart: `docker compose restart orchestrator` (from `infra/docker/`)
 
 #### Error Response Codes
@@ -88,13 +90,15 @@ llm-orchestrator/
 │   └── services/
 │       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
-│       ├── mcp_service.py      # Stub — MCP integration upcoming
-│       └── query_router.py     # Stub — query routing upcoming
+│       ├── mcp_service.py      # MCP HTTP client + tool registry
+│       └── query_router.py     # Agentic orchestration loop
 └── tests/
     ├── conftest.py
     ├── unit/
     │   ├── test_bedrock_service.py
     │   ├── test_rag_service.py
+    │   ├── test_mcp_service.py
+    │   ├── test_query_router.py
     │   ├── test_conversation_manager.py
     │   └── test_models.py
     └── integration/
@@ -106,7 +110,7 @@ llm-orchestrator/
 
 ### Request Flow
 
-How a query moves through the code (`POST /api/query`):
+How a query moves through the code (`POST /api/query`) — **current Phase 1 flow**:
 
 1. **`main.py:query_endpoint`** — auth check, rate limit, validate conversation_id format
 2. **`conversation_manager`** — get or create conversation, append user message
@@ -120,6 +124,8 @@ How a query moves through the code (`POST /api/query`):
 6. **Back in `main.py`** — sets `conversation_id` on the response, saves assistant message to conversation store
 
 The system prompt is defined in `rag_service.py` (`_SYSTEM_PROMPT`), not in `main.py`. It instructs Claude to cite sources inline using `[1]`, `[2]`, etc.
+
+> **Phase 2** replaces steps 3–5 with `query_router.process()` — an agentic loop where Claude calls tools (RAG and/or MCP) as needed. See [`docs/plans/phase_2_orchestrator.md`](../plans/phase_2_orchestrator.md) for the new flow.
 
 ### Service Wiring
 
@@ -150,16 +156,47 @@ If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is 
 | --- | --- | --- |
 | `BedrockServiceError` | `bedrock_service.py` | 502 (upstream error) |
 | `RAGServiceError` | `rag_service.py` | 502 (knowledge base retrieval error) |
+| `MCPServiceError` | `mcp_service.py` | 502 (patient data service error) |
+| `QueryRouterError` | `query_router.py` | 502 (query routing failed) |
 | Unhandled `Exception` | Any | 500 (internal server error) |
 | `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found) |
 | Pydantic validation failure | FastAPI / `models.py` | 400 (custom handler converts 422 → 400) |
 | Missing or invalid API key | `main.py:require_api_key` | 401 |
 | Rate limit exceeded | slowapi | 429 |
-| `rag_service is None` | `main.py` | 503 (service not configured) |
+| `query_router is None` | `main.py` | 503 (service not configured) |
+
+**Note for frontend:** Error responses from `POST /api/query` with status 500 or 502 include a `conversation_id` field alongside the `error` field. This allows the client to preserve the conversation and let the user retry. See [api_specification.md](../api_specification.md) for the `QueryErrorResponse` interface.
 
 All error responses include CORS headers via the global exception handler, ensuring browsers display the actual error instead of CORS policy errors.
 
+**Bedrock throttle retry:** `BedrockService.converse()` automatically retries `ThrottlingException` with exponential backoff (up to 3 attempts: 1s, 2s, 4s delays). Non-throttle errors raise immediately. This is transparent to callers.
+
 ### Testing
+
+#### Manual Testing Checklist
+
+- [ ] Health check returns 200 OK
+- [ ] Query with no conversation_id auto-generates one
+- [ ] Query with conversation_id maintains context
+- [ ] Follow-up question uses previous context
+- [ ] Citations are included in response
+- [ ] Empty query returns 400 error
+- [ ] Invalid conversation_id returns 400 error
+- [ ] RAG-only query works (document question)
+- [ ] MCP-only query works (patient data question)
+- [ ] Hybrid query works (combines both sources)
+- [ ] Get conversation history returns correct messages
+- [ ] Get conversation with invalid ID returns 404
+- [ ] Request without API key returns 401
+- [ ] Request with invalid API key returns 401
+- [ ] Request with valid API key succeeds
+- [ ] Health check works without API key
+- [ ] CORS preflight OPTIONS request returns correct headers
+- [ ] POST request from allowed origin succeeds
+- [ ] X-API-Key header is allowed in CORS preflight
+- [ ] Rate limit enforced (21st request in 1 minute returns 429)
+
+#### Automated Tests
 
 Tests run inside the Docker container (pytest is not installed on the host):
 
@@ -192,13 +229,9 @@ See `docs/api_specification.md` for the full API reference — endpoints, authen
 
 ### Roadmap
 
-Planned work for upcoming phases (not yet finalized):
+Phase 2 work (MCP integration, agentic routing, RAG-as-tool refactor) is fully planned in [`docs/plans/phase_2_orchestrator.md`](../plans/phase_2_orchestrator.md). That document covers all files to modify, step-by-step implementation, testing strategy, and cross-team coordination.
 
-- **MCP tool integration** — wire `mcp_service.py` and `query_router.py`; enable hybrid RAG + database queries
-- **Streaming responses** — stream tokens to the frontend for better UX
-- **Persistent conversation storage** — replace in-memory store with a durable backend
-- **AWS-managed rate limiting** — move rate limiting to API Gateway or similar
-- **CloudFront for citation URLs** — replace presigned S3 URLs with permanent CloudFront URLs (see details below)
+Longer-term backlog (not yet planned): streaming responses, persistent conversation storage, AWS-managed rate limiting.
 
 ## Q&A
 
@@ -215,15 +248,7 @@ svc = BedrockService(region="us-east-1", model_id="test", client=mock_client)
 ```
 
 **Q: How do I handle Bedrock rate limits?**
-A: Implement exponential backoff retry logic:
-
-```python
-from tenacity import retry, stop_after_attempt, wait_exponential
-
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
-def call_bedrock(...):
-    # API call
-```
+A: This is handled automatically. `BedrockService.converse()` retries `ThrottlingException` with exponential backoff (3 attempts, 1s/2s/4s delays). Non-throttle errors raise `BedrockServiceError` immediately. No caller changes needed.
 
 **Q: What if both RAG and MCP return no results?**
 A: Return a helpful message: "I couldn't find information about that. Please try rephrasing your question."

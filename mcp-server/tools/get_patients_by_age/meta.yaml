@@ -1,0 +1,162 @@
+# Tool Metadata for LLM Orchestrator
+# This file helps the AI understand when and how to use this tool
+
+name: get_patients_by_age
+description: Search and retrieve patient lists filtered by age range, gender, or state
+version: 1.0.0
+
+# Required roles (RBAC)
+required_roles:
+  - physician
+  - nurse
+  - medical_assistant
+  - administrator
+
+# Endpoints provided by this tool
+endpoints:
+  - name: get_patients_by_age
+    path: /tools/get_patients_by_age
+    method: GET
+    description: Filter patients by age range with optional gender and state filters
+
+  - name: get_all_patients
+    path: /tools/get_all_patients
+    method: GET
+    description: Get a simple list of all patients ordered by name
+
+# Input Parameters
+input_schema:
+  get_patients_by_age:
+    min_age:
+      type: integer
+      required: false
+      default: 0
+      description: Minimum age in years (inclusive)
+      example: 30
+
+    max_age:
+      type: integer
+      required: false
+      default: 150
+      description: Maximum age in years (inclusive)
+      example: 65
+
+    gender:
+      type: string
+      required: false
+      options: ["Male", "Female"]
+      description: Filter by patient gender
+      example: "Male"
+
+    state:
+      type: string
+      required: false
+      description: Filter by US state abbreviation
+      example: "MA"
+
+    limit:
+      type: integer
+      required: false
+      default: 50
+      max: 200
+      description: Maximum number of results to return
+      example: 100
+
+  get_all_patients:
+    limit:
+      type: integer
+      required: false
+      default: 50
+      max: 200
+      description: Maximum number of results to return
+      example: 20
+
+# Output Schema
+output_schema:
+  type: array
+  items:
+    type: object
+    properties:
+      id:
+        type: string
+        description: Unique patient identifier (UUID)
+      mrn:
+        type: string
+        description: Medical Record Number
+      first_name:
+        type: string
+        description: Patient first name
+      last_name:
+        type: string
+        description: Patient last name
+      date_of_birth:
+        type: string
+        format: date
+        description: Date of birth (YYYY-MM-DD)
+      age:
+        type: integer
+        description: Calculated age in years
+      gender:
+        type: string
+        description: Patient gender (Male/Female or null)
+      phone:
+        type: string
+        description: Contact phone number
+      address_city:
+        type: string
+        description: City of residence
+      address_state:
+        type: string
+        description: State of residence (2-letter code)
+
+# Use Cases - When the LLM should call this tool
+use_cases:
+  - query: "Show me patients over 65 years old"
+    endpoint: get_patients_by_age
+    parameters:
+      min_age: 65
+
+  - query: "Find female patients between 30 and 50"
+    endpoint: get_patients_by_age
+    parameters:
+      min_age: 30
+      max_age: 50
+      gender: "Female"
+
+  - query: "List all patients in Massachusetts"
+    endpoint: get_patients_by_age
+    parameters:
+      state: "MA"
+
+  - query: "Get a list of all patients"
+    endpoint: get_all_patients
+    parameters:
+      limit: 50
+
+  - query: "Show me 10 patients"
+    endpoint: get_all_patients
+    parameters:
+      limit: 10
+
+  - query: "Find elderly male patients in California"
+    endpoint: get_patients_by_age
+    parameters:
+      min_age: 65
+      gender: "Male"
+      state: "CA"
+
+# Tool Capabilities
+capabilities:
+  - Filter patients by age range
+  - Filter patients by gender
+  - Filter patients by state
+  - Calculate patient age from date of birth
+  - List all patients with basic demographics
+  - Return patient IDs for follow-up queries
+
+# Security Notes
+security:
+  - Read-only access (no modifications)
+  - All access logged for HIPAA compliance
+  - Results limited to prevent data dumping (max 200)
+  - PHI access audited per request

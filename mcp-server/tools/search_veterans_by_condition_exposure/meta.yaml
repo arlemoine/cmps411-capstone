@@ -1,0 +1,50 @@
+name: search_veterans_by_condition_exposure
+description: Find veterans with specific diagnoses AND exposures for PACT Act outreach
+version: 1.0.0
+category: va_eligibility
+
+required_roles:
+  - provider
+  - benefits_coordinator
+  - eligibility_specialist
+
+endpoints:
+  - name: search_veterans_by_condition_exposure
+    path: /tools/search_veterans_by_condition_exposure
+    method: GET
+    description: Search veterans by both condition and exposure type
+
+input_schema:
+  search_veterans_by_condition_exposure:
+    exposure_type:
+      type: string
+      required: true
+      options: ["TOXIC_AIRBORNE_HAZARDS", "AGENT_ORANGE", "CAMP_LEJEUNE", "IONIZING_RADIATION"]
+      description: Type of exposure
+      example: "TOXIC_AIRBORNE_HAZARDS"
+
+    icd10_prefix:
+      type: string
+      required: true
+      description: ICD-10 code prefix (e.g., J for respiratory, C for cancer)
+      example: "J"
+
+    active_diagnosis_only:
+      type: boolean
+      required: false
+      default: true
+      description: Only include active/chronic diagnoses
+      example: true
+
+    limit:
+      type: integer
+      required: false
+      default: 100
+      max: 200
+      description: Maximum number of results
+      example: 100
+
+use_cases:
+  - "Find burn pit veterans with respiratory conditions for PACT Act outreach"
+  - "Identify Agent Orange veterans with diabetes"
+  - "Search Camp Lejeune veterans with cancer diagnoses"

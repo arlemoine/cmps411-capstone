@@ -1,77 +1,79 @@
-"""RAG service — retrieves from Bedrock Knowledge Base and generates responses."""
+"""RAG service — retrieves documents from Bedrock Knowledge Base.
+
+This service is retrieval-only. Response generation is handled by the
+QueryRouter, which uses Bedrock tool_use to orchestrate RAG and MCP together.
+"""
 
 import asyncio
+import copy
 import logging
 
 import boto3
 from botocore.exceptions import ClientError
 
-from models import QueryResponse, Source
-from services.bedrock_service import BedrockService
+from models import Source
 
 logger = logging.getLogger("orchestrator.rag")
+
+_RAG_TOOL_SPEC = {
+    "toolSpec": {
+        "name": "search_clinical_documents",
+        "description": (
+            "Search clinical documentation, treatment protocols, and medical knowledge base. "
+            "Use this for questions about medical conditions, clinical guidelines, and general healthcare topics."
+        ),
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search query to run against clinical documents",
+                    }
+                },
+                "required": ["query"],
+            }
+        },
+    }
+}
 
 
 class RAGServiceError(Exception):
     """Raised when the Bedrock Knowledge Base retrieve call fails."""
 
 
-_SYSTEM_PROMPT = (
-    "You are a helpful healthcare information assistant. "
-    "Answer the user's question using ONLY the provided context. "
-    "Cite your sources inline using the numbered references provided, e.g. [1], [2]. "
-    "If the context does not contain enough information to answer the question, "
-    "say so clearly rather than speculating."
-)
-
-
 class RAGService:
-    """Retrieves relevant documents from Bedrock Knowledge Base and generates responses."""
+    """Retrieves relevant document chunks from Bedrock Knowledge Base."""
 
     def __init__(
         self,
-        bedrock_service: BedrockService,
         region: str,
         kb_id: str,
         client=None,
         s3_client=None,
     ) -> None:
-        self._bedrock = bedrock_service
         self._kb_id = kb_id
         self._region = region
         self._client = client or boto3.client("bedrock-agent-runtime", region_name=region)
         self._s3 = s3_client or boto3.client("s3", region_name=region)
 
-    async def query(self, query: str, conversation_history: list[dict]) -> QueryResponse:
-        """Retrieve context from the Knowledge Base and generate a cited response.
+    @property
+    def tool_spec(self) -> dict:
+        """Return the tool spec dict that describes the RAG retrieval tool."""
+        return copy.deepcopy(_RAG_TOOL_SPEC)
+
+    async def retrieve(self, query: str) -> list[dict]:
+        """Call the Knowledge Base and return normalized chunks.
 
         Args:
-            query: The user's current question.
-            conversation_history: Prior messages as [{role, content, ...}, ...].
+            query: The search query to run against the Knowledge Base.
 
         Returns:
-            A QueryResponse with the generated response text and cited sources.
-            The ``conversation_id`` field is left as an empty string — the caller
-            (endpoint) is responsible for filling it in.
+            List of dicts with ``text`` and ``uri`` keys.
+
+        Raises:
+            RAGServiceError: If the Knowledge Base call fails.
         """
-        chunks = await self._retrieve(query)
-        context_block = self._build_context_block(chunks)
-
-        user_content = query
-        if context_block:
-            user_content = f"{query}\n\nContext:\n{context_block}"
-
-        messages = [*conversation_history, {"role": "user", "content": user_content}]
-        response_text = await self._bedrock.invoke(_SYSTEM_PROMPT, messages=messages)
-
-        return QueryResponse(
-            conversation_id="",
-            response=response_text,
-            sources=self._build_sources(chunks),
-        )
-
-    async def _retrieve(self, query: str) -> list[dict]:
-        """Call the Knowledge Base and return normalized chunks."""
         try:
             response = await asyncio.to_thread(
                 self._client.retrieve,
@@ -89,9 +91,28 @@ class RAGService:
             for result in response.get("retrievalResults", [])
         ]
 
-    def _build_context_block(self, chunks: list[dict]) -> str:
-        """Format numbered chunks for the user message context section."""
+    def format_tool_result(self, chunks: list[dict]) -> str:
+        """Format retrieved chunks as numbered lines for use as a tool result.
+
+        Returns text in the form "[1] chunk text\\n[2] chunk text...", suitable
+        for embedding in a Bedrock tool_result content block so that Claude can
+        reference sources by number in its response.
+        """
+        if not chunks:
+            return "No relevant clinical documents found for this query."
         return "\n".join(f"[{i + 1}] {chunk['text']}" for i, chunk in enumerate(chunks))
+
+    def build_sources(self, chunks: list[dict]) -> list[Source]:
+        """Build Source objects from retrieved chunks, with presigned URLs."""
+        return [
+            Source(
+                citation=f"[{i + 1}]",
+                type="rag",
+                title=_uri_to_title(chunk["uri"]),
+                url=self._presign(chunk["uri"]),
+            )
+            for i, chunk in enumerate(chunks)
+        ]
 
     def _presign(self, s3_uri: str, expires: int = 3600) -> str:
         """Return a presigned HTTPS URL for the given S3 URI, or empty string on failure."""
@@ -108,19 +129,6 @@ class RAGService:
         except Exception:
             logger.warning("Failed to generate presigned URL for %s", s3_uri)
             return ""
-
-    def _build_sources(self, chunks: list[dict]) -> list[Source]:
-        """Build Source objects from retrieved chunks."""
-        return [
-            Source(
-                citation=f"[{i + 1}]",
-                type="rag",
-                title=_uri_to_title(chunk["uri"]),
-                uri=chunk["uri"],
-                url=self._presign(chunk["uri"]),
-            )
-            for i, chunk in enumerate(chunks)
-        ]
 
 
 def _uri_to_title(uri: str) -> str:

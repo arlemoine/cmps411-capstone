@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCP Server - Healthcare Tool Testing</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: white;
+            color: black;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            border-radius: 10px;
+            padding: 30px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            color: black;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .tools-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .tool-card {
+            background: white;
+            border-radius: 10px;
+            padding: 25px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .tool-card h2 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 18px;
+        }
+
+        .tool-description {
+            color: #666;
+            font-size: 13px;
+            margin-bottom: 15px;
+            line-height: 1.4;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #e0e0e0;
+            border-radius: 5px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus, select:focus {
+            outline: none;
+            border-color: black;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            background: black;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        button:hover {
+            background: #333;
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .results-card {
+            background: white;
+            border-radius: 10px;
+            padding: 25px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .results-card h2 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+
+        #results {
+            background: #f8f9fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 5px;
+            padding: 15px;
+            max-height: 600px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .status {
+            padding: 8px 12px;
+            border-radius: 5px;
+            font-size: 13px;
+            margin-bottom: 15px;
+            display: none;
+        }
+
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .hint {
+            font-size: 12px;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        .patient-card {
+            background: #f8f9fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 5px;
+            padding: 10px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .patient-card:hover {
+            background: #e9ecef;
+            border-color: black;
+        }
+
+        .patient-name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 5px;
+        }
+
+        .patient-details {
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>MCP Server - Healthcare Tool Testing</h1>
+        </div>
+
+        <div class="tools-grid" id="toolsGrid">
+            <!-- Tool cards will be dynamically loaded from meta.yaml files -->
+            <div style="padding: 20px; text-align: center; color: #666;">
+                Loading tools...
+            </div>
+        </div>
+
+        <!-- Results Display -->
+        <div class="results-card">
+            <h2>Results</h2>
+            <div id="status" class="status"></div>
+            <div id="results">No results yet. Try getting all patients to start!</div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE_URL = 'http://localhost:8000';
+        let toolsMetadata = {};
+
+        function showStatus(message, type) {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+            statusEl.className = `status ${type}`;
+            statusEl.style.display = 'block';
+            setTimeout(() => {
+                statusEl.style.display = 'none';
+            }, 5000);
+        }
+
+        function showResults(data) {
+            const resultsEl = document.getElementById('results');
+
+            // If it's a list of patients, make them clickable
+            if (Array.isArray(data) && data.length > 0 && data[0].id && data[0].first_name) {
+                let html = '';
+                data.forEach(patient => {
+                    html += `
+                        <div class="patient-card" onclick="selectPatient('${patient.id}')">
+                            <div class="patient-name">${patient.first_name} ${patient.last_name}</div>
+                            <div class="patient-details">
+                                MRN: ${patient.mrn} | Age: ${patient.age} | Gender: ${patient.gender || 'N/A'}<br>
+                                ID: ${patient.id}
+                            </div>
+                        </div>
+                    `;
+                });
+                resultsEl.innerHTML = html;
+            } else {
+                resultsEl.textContent = JSON.stringify(data, null, 2);
+            }
+        }
+
+        function selectPatient(patientId) {
+            // Find any patient_id input and fill it
+            const patientIdInputs = document.querySelectorAll('input[data-param="patient_id"]');
+            patientIdInputs.forEach(input => {
+                input.value = patientId;
+            });
+            showStatus('Patient ID copied to form!', 'success');
+        }
+
+        async function makeRequest(url) {
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                const data = await response.json();
+                return data;
+            } catch (error) {
+                throw error;
+            }
+        }
+
+        // Generate form input HTML based on parameter metadata
+        function generateFormInput(paramName, paramInfo) {
+            const inputId = `input_${paramName}_${Math.random().toString(36).substr(2, 9)}`;
+            let inputHTML = '';
+
+            // Label
+            const required = paramInfo.required ? ' *' : '';
+            const label = paramInfo.description || paramName;
+            inputHTML += `<label for="${inputId}">${label}${required}</label>`;
+
+            // Input field based on type
+            if (paramInfo.options && Array.isArray(paramInfo.options)) {
+                // Dropdown for options
+                inputHTML += `<select id="${inputId}" data-param="${paramName}">`;
+                inputHTML += `<option value="">All</option>`;
+                paramInfo.options.forEach(opt => {
+                    inputHTML += `<option value="${opt}">${opt}</option>`;
+                });
+                inputHTML += `</select>`;
+            } else if (paramInfo.type === 'integer' || paramInfo.type === 'number') {
+                // Number input
+                const min = paramInfo.min !== undefined ? `min="${paramInfo.min}"` : '';
+                const max = paramInfo.max !== undefined ? `max="${paramInfo.max}"` : '';
+                const value = paramInfo.default !== undefined ? paramInfo.default : '';
+                inputHTML += `<input type="number" id="${inputId}" data-param="${paramName}" value="${value}" ${min} ${max} ${paramInfo.required ? 'required' : ''}>`;
+            } else {
+                // Text input
+                const placeholder = paramInfo.example || '';
+                inputHTML += `<input type="text" id="${inputId}" data-param="${paramName}" placeholder="${placeholder}" ${paramInfo.required ? 'required' : ''}>`;
+            }
+
+            return inputHTML;
+        }
+
+        // Generate a tool card from metadata
+        function generateToolCard(toolName, metadata) {
+            const card = document.createElement('div');
+            card.className = 'tool-card';
+
+            // For each endpoint in the tool
+            metadata.endpoints.forEach((endpoint, index) => {
+                const endpointId = `form_${toolName}_${endpoint.name}`;
+
+                let cardHTML = `
+                    <h2>${endpoint.description || endpoint.name}</h2>
+                    <p class="tool-description">${metadata.description || ''}</p>
+                    <form id="${endpointId}">
+                `;
+
+                // Generate form inputs from input_schema
+                const schema = metadata.input_schema?.[endpoint.name] || {};
+                for (const [paramName, paramInfo] of Object.entries(schema)) {
+                    cardHTML += '<div class="form-group">';
+                    cardHTML += generateFormInput(paramName, paramInfo);
+                    cardHTML += '</div>';
+                }
+
+                cardHTML += '<button type="submit">Submit</button>';
+                cardHTML += '</form>';
+
+                if (index === 0) {
+                    card.innerHTML = cardHTML;
+                } else {
+                    // If multiple endpoints, create separate cards
+                    const additionalCard = document.createElement('div');
+                    additionalCard.className = 'tool-card';
+                    additionalCard.innerHTML = cardHTML;
+                    return additionalCard;
+                }
+
+                // Add form submit handler
+                setTimeout(() => {
+                    const form = document.getElementById(endpointId);
+                    if (form) {
+                        form.addEventListener('submit', async (e) => {
+                            e.preventDefault();
+                            await handleToolSubmit(endpoint, form);
+                        });
+                    }
+                }, 0);
+            });
+
+            return card;
+        }
+
+        // Handle form submission for any tool
+        async function handleToolSubmit(endpoint, form) {
+            const params = new URLSearchParams();
+            const inputs = form.querySelectorAll('[data-param]');
+
+            // Collect form values
+            let urlPath = endpoint.path;
+            inputs.forEach(input => {
+                const paramName = input.dataset.param;
+                const value = input.value;
+
+                // Check if this is a path parameter (e.g., {patient_id})
+                if (urlPath.includes(`{${paramName}}`)) {
+                    urlPath = urlPath.replace(`{${paramName}}`, value);
+                } else if (value) {
+                    params.append(paramName, value);
+                }
+            });
+
+            // Build full URL
+            const queryString = params.toString();
+            const url = `${API_BASE_URL}${urlPath}${queryString ? '?' + queryString : ''}`;
+
+            try {
+                showStatus(`Calling ${endpoint.name}...`, 'success');
+                const data = await makeRequest(url);
+                showResults(data);
+
+                if (Array.isArray(data)) {
+                    showStatus(`Found ${data.length} result(s)`, 'success');
+                } else {
+                    showStatus('Request completed successfully', 'success');
+                }
+            } catch (error) {
+                showStatus(`Error: ${error.message}`, 'error');
+                showResults({error: error.message});
+            }
+        }
+
+        // Load tools from metadata
+        async function loadTools() {
+            try {
+                toolsMetadata = await makeRequest(`${API_BASE_URL}/tools/metadata`);
+                const toolsGrid = document.getElementById('toolsGrid');
+                toolsGrid.innerHTML = '';
+
+                // Generate cards for each tool
+                for (const [toolName, metadata] of Object.entries(toolsMetadata)) {
+                    const card = generateToolCard(toolName, metadata);
+                    toolsGrid.appendChild(card);
+                }
+            } catch (error) {
+                document.getElementById('toolsGrid').innerHTML = `
+                    <div style="padding: 20px; text-align: center; color: red;">
+                        Failed to load tools: ${error.message}
+                    </div>
+                `;
+            }
+        }
+
+        // Initialize on page load
+        window.addEventListener('load', async () => {
+            // Load tools first
+            await loadTools();
+
+            // Then check health
+            try {
+                const health = await makeRequest(`${API_BASE_URL}/health`);
+                if (health.status === 'healthy') {
+                    showStatus('Connected to MCP Server', 'success');
+                } else {
+                    showStatus('MCP Server is running but database is disconnected', 'error');
+                }
+            } catch (error) {
+                showStatus('Cannot connect to MCP Server. Is it running on port 8000?', 'error');
+            }
+        });
+    </script>
+</body>
+</html>
