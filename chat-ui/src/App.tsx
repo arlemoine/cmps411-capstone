@@ -2,6 +2,7 @@ import { useState } from 'react'
 import './App.css'
 import { sendQuery, Source } from './services/orchestrator'
 import InputArea from './components/input_area'
+import Markdown from 'react-markdown'
 
 interface Message {
   text: string;
@@ -53,7 +54,7 @@ function App() {
   return (
     <div className="app">
       <header className="header">
-        <h1>Healthcare AI Chat</h1>
+        <h1>MedAI</h1>
         <p>CMPS 411 Capstone Project - v0.1</p>
       </header>
 
@@ -67,14 +68,22 @@ function App() {
           ) : (
             messages.map((msg, idx) => (
               <div key={idx} className={`message ${msg.sender}`}>
-                <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> {msg.text}
+                <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong><Markdown>{msg.text}</Markdown>
                 {msg.sources && msg.sources.length > 0 && (
                   <div className="sources">
                     <strong>Sources:</strong>
                     <ul>
                       {msg.sources.map((source, sourceIdx) => (
                         <li key={sourceIdx}>
-                          {source.citation} [{source.type.toUpperCase()}] {source.description}
+                          {source.url ? (
+                            <a href={source.url} target="_blank" rel="noopener noreferrer">
+                              {source.citation}
+                            </a>
+                          ) : (
+                            source.citation
+                          )}
+                          {' '}[{source.type.toUpperCase()}]
+                          {source.title && ` - ${source.title}`}
                         </li>
                       ))}
                     </ul>
@@ -85,7 +94,7 @@ function App() {
           )}
           {isLoading && (
             <div className="message ai loading">
-              <strong>AI:</strong> <em>Thinking...</em>
+              <strong>MedAI:</strong> <em>Thinking...</em>
             </div>
           )}
         </div>

@@ -75,8 +75,25 @@
 }
 
 .message.ai {
-  background: light-dark(white, #afafaf);
+  background: light-dark(#dddddd, #afafaf);
   color: #333;
   align-self: flex-start;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+a:link {
+  color: #667eea;
+  font-weight: bold;
+}
+a:hover {
+  color: #8299ff;
+  font-weight: bold;
+}
+a:active {
+  color: #6d66ea;
+  font-weight: bold;
+}
+a:visited {
+  color: #764ba2;
+  font-weight: bold;
 }
