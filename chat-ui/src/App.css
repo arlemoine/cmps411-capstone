@@ -233,7 +233,7 @@ body{
 
 .message.ai .message-content{
   background: #fff;
-  border: 1px solid #e5e7eb;
+  border: none;
   border-radius: 16px 16px 16px 4px;
 }
 
