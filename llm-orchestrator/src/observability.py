@@ -1,0 +1,277 @@
+"""Observability helpers for structured events and CloudWatch EMF metrics.
+
+This module is intentionally framework-agnostic so it can be used from
+FastAPI endpoints and service classes without creating circular imports.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import random
+import time
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Mapping
+
+DEFAULT_ENVIRONMENT = "development"
+DEFAULT_METRICS_NAMESPACE = "HealthcareAI/Orchestrator"
+
+_request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+_conversation_id_var: ContextVar[str | None] = ContextVar("conversation_id", default=None)
+
+_RESERVED_EVENT_KEYS = frozenset({
+    "event",
+    "timestamp",
+    "environment",
+    "request_id",
+    "conversation_id",
+})
+
+_RESERVED_METRIC_KEYS = frozenset({
+    "_aws",
+    "environment",
+    "metric_name",
+    "request_id",
+    "conversation_id",
+})
+
+
+@dataclass(frozen=True)
+class ObservabilityConfig:
+    """Runtime configuration for observability emitters."""
+
+    enabled: bool = False
+    emf_enabled: bool = False
+    sample_rate: float = 1.0
+    environment: str = DEFAULT_ENVIRONMENT
+    metrics_namespace: str = DEFAULT_METRICS_NAMESPACE
+
+
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None:
+        return default
+
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "y", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "n", "off"}:
+        return False
+
+    return default
+
+
+def _parse_sample_rate(value: str | None, default: float = 1.0) -> float:
+    if value is None:
+        return default
+
+    try:
+        parsed = float(value)
+    except ValueError:
+        return default
+
+    if not math.isfinite(parsed):
+        return default
+
+    if parsed < 0.0:
+        return 0.0
+    if parsed > 1.0:
+        return 1.0
+    return parsed
+
+
+def load_observability_config(env: Mapping[str, str] | None = None) -> ObservabilityConfig:
+    """Build ObservabilityConfig from environment variables."""
+    source = env if env is not None else os.environ
+
+    return ObservabilityConfig(
+        enabled=_parse_bool(source.get("OBSERVABILITY_ENABLED"), default=False),
+        emf_enabled=_parse_bool(source.get("OBSERVABILITY_EMF_ENABLED"), default=False),
+        sample_rate=_parse_sample_rate(source.get("OBSERVABILITY_SAMPLE_RATE"), default=1.0),
+        environment=source.get("OBSERVABILITY_ENV", DEFAULT_ENVIRONMENT),
+        metrics_namespace=source.get(
+            "OBSERVABILITY_METRICS_NAMESPACE", DEFAULT_METRICS_NAMESPACE
+        ),
+    )
+
+
+def set_request_context(
+    request_id: str | None = None,
+    conversation_id: str | None = None,
+) -> None:
+    """Set request-scoped correlation context."""
+    if request_id is not None:
+        _request_id_var.set(request_id)
+    if conversation_id is not None:
+        _conversation_id_var.set(conversation_id)
+
+
+def set_conversation_id(conversation_id: str) -> None:
+    """Update only the conversation_id in context."""
+    _conversation_id_var.set(conversation_id)
+
+
+def get_request_context() -> dict[str, str]:
+    """Return current request-scoped context fields."""
+    context: dict[str, str] = {}
+    request_id = _request_id_var.get()
+    conversation_id = _conversation_id_var.get()
+
+    if request_id:
+        context["request_id"] = request_id
+    if conversation_id:
+        context["conversation_id"] = conversation_id
+
+    return context
+
+
+def clear_request_context() -> None:
+    """Clear all request-scoped context fields."""
+    _request_id_var.set(None)
+    _conversation_id_var.set(None)
+
+
+def should_emit(sample_rate: float, random_value: float | None = None) -> bool:
+    """Sampling gate for event and metric emission."""
+    if sample_rate <= 0.0:
+        return False
+    if sample_rate >= 1.0:
+        return True
+
+    value = random.random() if random_value is None else random_value
+    return value < sample_rate
+
+
+def stage_timer_start() -> float:
+    """Start a monotonic timer."""
+    return time.perf_counter()
+
+
+def stage_timer_elapsed_ms(start_time: float) -> float:
+    """Return elapsed milliseconds from a monotonic start time."""
+    elapsed = (time.perf_counter() - start_time) * 1000.0
+    return elapsed if elapsed >= 0 else 0.0
+
+
+def _utc_iso_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _emit_json_log(
+    payload: Mapping[str, Any],
+    logger: logging.Logger | None = None,
+    level: str = "info",
+) -> None:
+    target_logger = logger or logging.getLogger("orchestrator.observability")
+    log_method = getattr(target_logger, level.lower(), target_logger.info)
+    log_method(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str))
+
+
+def emit_event(
+    event_name: str,
+    *,
+    fields: Mapping[str, Any] | None = None,
+    logger: logging.Logger | None = None,
+    level: str = "info",
+    config: ObservabilityConfig | None = None,
+    random_value: float | None = None,
+) -> None:
+    """Emit one structured JSON observability event."""
+    cfg = config or load_observability_config()
+    if not cfg.enabled or not should_emit(cfg.sample_rate, random_value=random_value):
+        return
+
+    payload: dict[str, Any] = {
+        "event": event_name,
+        "timestamp": _utc_iso_timestamp(),
+        "environment": cfg.environment,
+    }
+    payload.update(get_request_context())
+    if fields:
+        collision_keys = set(fields.keys()) & _RESERVED_EVENT_KEYS
+        if collision_keys:
+            raise ValueError(f"fields contains reserved keys: {collision_keys}")
+        payload.update(dict(fields))
+
+    _emit_json_log(payload, logger=logger, level=level)
+
+
+def emit_metric(
+    metric_name: str,
+    value: float | int,
+    *,
+    unit: str = "Count",
+    dimensions: Mapping[str, str] | None = None,
+    fields: Mapping[str, Any] | None = None,
+    logger: logging.Logger | None = None,
+    config: ObservabilityConfig | None = None,
+    namespace: str | None = None,
+    random_value: float | None = None,
+) -> None:
+    """Emit one CloudWatch EMF metric payload as structured JSON log."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(
+            f"emit_metric: metric value must be finite, got {value!r} for '{metric_name}'"
+        )
+
+    cfg = config or load_observability_config()
+    if not cfg.enabled or not cfg.emf_enabled:
+        return
+    if not should_emit(cfg.sample_rate, random_value=random_value):
+        return
+
+    dim_map = dict(dimensions or {})
+    reserved_plus_metric = _RESERVED_METRIC_KEYS | {metric_name}
+
+    # Check reserved keys in dimensions
+    collision_keys = set(dim_map.keys()) & reserved_plus_metric
+    if collision_keys:
+        raise ValueError(f"dimensions contains reserved keys: {collision_keys}")
+
+    dim_keys = sorted(dim_map.keys())
+
+    payload: dict[str, Any] = {
+        "_aws": {
+            "Timestamp": int(time.time() * 1000),
+            "CloudWatchMetrics": [
+                {
+                    "Namespace": namespace or cfg.metrics_namespace,
+                    "Dimensions": [dim_keys] if dim_keys else [[]],
+                    "Metrics": [{"Name": metric_name, "Unit": unit}],
+                }
+            ],
+        },
+        "environment": cfg.environment,
+        metric_name: value,
+    }
+    payload.update(dim_map)
+    payload.update(get_request_context())
+    if fields:
+        # Check reserved keys and dimension keys in fields
+        reserved_plus_metric_and_dims = reserved_plus_metric | set(dim_map.keys())
+        collision_keys = set(fields.keys()) & reserved_plus_metric_and_dims
+        if collision_keys:
+            raise ValueError(f"fields contains reserved keys: {collision_keys}")
+        payload.update(dict(fields))
+
+    _emit_json_log(payload, logger=logger, level="info")
+
+
+__all__ = [
+    "DEFAULT_ENVIRONMENT",
+    "DEFAULT_METRICS_NAMESPACE",
+    "ObservabilityConfig",
+    "clear_request_context",
+    "emit_event",
+    "emit_metric",
+    "get_request_context",
+    "load_observability_config",
+    "set_conversation_id",
+    "set_request_context",
+    "should_emit",
+    "stage_timer_elapsed_ms",
+    "stage_timer_start",
+]
