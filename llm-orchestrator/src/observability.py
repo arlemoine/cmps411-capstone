@@ -212,6 +212,11 @@ def emit_metric(
     random_value: float | None = None,
 ) -> None:
     """Emit one CloudWatch EMF metric payload as structured JSON log."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(
+            f"emit_metric: metric value must be finite, got {value!r} for '{metric_name}'"
+        )
+
     cfg = config or load_observability_config()
     if not cfg.enabled or not cfg.emf_enabled:
         return
@@ -219,9 +224,10 @@ def emit_metric(
         return
 
     dim_map = dict(dimensions or {})
+    reserved_plus_metric = _RESERVED_METRIC_KEYS | {metric_name}
 
     # Check reserved keys in dimensions
-    collision_keys = set(dim_map.keys()) & _RESERVED_METRIC_KEYS
+    collision_keys = set(dim_map.keys()) & reserved_plus_metric
     if collision_keys:
         raise ValueError(f"dimensions contains reserved keys: {collision_keys}")
 
@@ -244,8 +250,9 @@ def emit_metric(
     payload.update(dim_map)
     payload.update(get_request_context())
     if fields:
-        # Check reserved keys in fields
-        collision_keys = set(fields.keys()) & _RESERVED_METRIC_KEYS
+        # Check reserved keys and dimension keys in fields
+        reserved_plus_metric_and_dims = reserved_plus_metric | set(dim_map.keys())
+        collision_keys = set(fields.keys()) & reserved_plus_metric_and_dims
         if collision_keys:
             raise ValueError(f"fields contains reserved keys: {collision_keys}")
         payload.update(dict(fields))

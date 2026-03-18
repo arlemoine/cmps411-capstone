@@ -228,6 +228,19 @@ class TestEmitMetric:
                 config=cfg,
             )
 
+    def test_emit_metric_rejects_metric_name_in_dimensions(self):
+        logger, stream = _make_logger("test.observability.metric.collision")
+        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+
+        with pytest.raises(ValueError, match="reserved keys"):
+            obs.emit_metric(
+                "TestMetric",
+                1,
+                dimensions={"TestMetric": "bad_override"},
+                logger=logger,
+                config=cfg,
+            )
+
     def test_emit_metric_rejects_reserved_key_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
         cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
@@ -240,6 +253,46 @@ class TestEmitMetric:
                 logger=logger,
                 config=cfg,
             )
+
+    def test_emit_metric_rejects_metric_name_in_fields(self):
+        logger, stream = _make_logger("test.observability.metric.collision")
+        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+
+        with pytest.raises(ValueError, match="reserved keys"):
+            obs.emit_metric(
+                "TestMetric",
+                1,
+                fields={"TestMetric": "bad_override"},
+                logger=logger,
+                config=cfg,
+            )
+
+    def test_emit_metric_rejects_dimension_key_in_fields(self):
+        logger, stream = _make_logger("test.observability.metric.collision")
+        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+
+        with pytest.raises(ValueError, match="reserved keys"):
+            obs.emit_metric(
+                "TestMetric",
+                1,
+                dimensions={"service": "orchestrator"},
+                fields={"service": "bad_override"},
+                logger=logger,
+                config=cfg,
+            )
+
+    def test_emit_metric_rejects_non_finite_metric_value(self):
+        logger, stream = _make_logger("test.observability.metric.non_finite")
+        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+
+        with pytest.raises(ValueError, match="must be finite"):
+            obs.emit_metric("TestMetric", float("nan"), logger=logger, config=cfg)
+
+        with pytest.raises(ValueError, match="must be finite"):
+            obs.emit_metric("TestMetric", float("inf"), logger=logger, config=cfg)
+
+        with pytest.raises(ValueError, match="must be finite"):
+            obs.emit_metric("TestMetric", float("-inf"), logger=logger, config=cfg)
 
 
 class TestStageTimer:
