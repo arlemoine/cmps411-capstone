@@ -1,15 +1,26 @@
 :root {
-  --bg: #F5F7FA;
-  --panel: #FFFFFF;
-  --text: #1A202C;
-  --muted: rgba(26, 32, 44, 0.70);
-  --border: rgba(26, 32, 44, 0.12);
-  --shadow: 0 12px 30px rgba(26, 32, 44, 0.12);
+  --bg: light-dark(#F5F7FA, #19191a);
+  --panel: light-dark(#FFFFFF, #000000);
+  --text: light-dark(#1A202C, #b3b3b3);
+  --muted: light-dark(rgba(26, 32, 44, 0.70), rgba(171, 190, 226, 0.7));
+  --border: light-dark(rgba(26, 32, 44, 0.12), rgba(171, 190, 226, 0.12));
+  --borderStrong: light-dark(#e5e7eb, #737475);
+  --borderShadow:light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.04));
+  --borderShadowStrong: light-dark(rgba(0, 0, 0, 0.06), rgba(255,255,255,0.06));
+  --hover: light-dark(#dedede, #3c3c3c);
+  --shadow: 0 12px 30px light-dark(rgba(26, 32, 44, 0.12), rgba(171, 190, 226, 0.12));
 
   --accent: #00B5D8;
   --accentSoft: rgba(0, 181, 216, 0.14);
+  --accentSoftBorder: rgba(0,181,216,0.25);
+  --accentShadow: rgba(0,181,216,0.25);
+  --accentHover: #00a3c4;
+  --accentShadowHover: rgba(0,181,216,0.35);
+  --error: rgba(239, 68, 68, 0.35);
+  --errorBackground: rgba(239, 68, 68, 0.06);
 
   --radius: 18px;
+  color-scheme: light dark;
 } 
 
 *{ box-sizing: border-box; }
@@ -28,10 +39,9 @@ body{
 }
 
 .card{
-  background: white;
+  background: var(--panel);
   border-radius: 14px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.06);
-
+  box-shadow: 0 1px 2px var(--borderShadow), 0 6px 18px var(--borderShadowStrong);
 }
 
 /* Left sidebar */
@@ -39,7 +49,7 @@ body{
 .sidebar{
   padding: 24px 20px;
   border-right: 1px solid var(--border);
-  background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.4));
+  background: linear-gradient(180deg, var(--hover), var(--border));
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -100,15 +110,15 @@ body{
   border-radius: 10px;
   font-size: 14px;
   color: var(--text);
-  background: rgba(255,255,255,0.6);
-  border: 1px solid rgba(26,32,44,0.08);
+  background: var(--panel);
+  border: 1px solid var(--borderStrong);
   cursor: pointer;
   transition: all 120ms ease;
 }
 
 .chat-history-item:hover{
-  background: #f3f4f6;
-  border-color: rgba(26,32,44,0.15);
+  background: var(--hover);
+  border-color: var(--borderShadowStrong);
   transform: translateY(-1px);
 }
 
@@ -133,7 +143,7 @@ body{
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--accentSoft);
-  border: 1px solid rgba(0,181,216,0.25);
+  border: 1px solid var(--accentSoftBorder);
   font-weight: 600;
 }
 
@@ -168,7 +178,7 @@ body{
 .messages-container{
   flex: 1;
   background: var(--panel);
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--borderStrong);
   border-radius: 12px;
   padding: 20px;
   overflow-y: auto;
@@ -226,13 +236,13 @@ body{
 }
 
 .message.user .message-content{
-  background: rgba(0,181,216,0.12);
-  border: 1px solid rgba(0,181,216,0.25);
+  background: var(--accentSoft);
+  border: 1px solid var(--accentSoftBorder);
   border-radius: 16px 16px 4px 16px;
 }
 
 .message.ai .message-content{
-  background: #fff;
+  background: var(--panel);
   border: none;
   border-radius: 16px 16px 16px 4px;
 }
@@ -256,7 +266,7 @@ body{
 }
 
 .message-content th {
-  background: rgba(0, 181, 216, 0.08);
+  background: var(--accentSoft);
   font-weight: 600;
   color: var(--text);
   border-bottom: 2px solid var(--accent);
@@ -267,13 +277,13 @@ body{
 }
 
 .message-content tr:hover td {
-  background: rgba(0, 0, 0, 0.02);
+  background: var(--borderShadow);
 }
 
 .sources{
   margin-top: 8px;
   padding: 10px 12px;
-  background: rgba(0,0,0,0.02);
+  background: var(--borderShadow);
   border-radius: 8px;
   font-size: 13px;
   color: var(--muted);
@@ -302,7 +312,7 @@ body{
 /* ---------- Input Container ---------- */
 .input-container{
   background: var(--panel);
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--borderStrong);
   border-radius: 12px;
   padding: 16px;
 }
@@ -317,10 +327,10 @@ body{
   flex: 1;
   height: 48px;
   border-radius: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--borderStrong);
   padding: 0 16px;
   outline: none;
-  background: #fff;
+  background: var(--panel);
   color: var(--text);
   font-size: 15px;
   transition: all 120ms ease;
@@ -345,8 +355,8 @@ body{
   height: 48px;
   width: 48px;
   border-radius: 12px;
-  border: 1px solid #e5e7eb;
-  background: #fff;
+  border: 1px solid var(--borderStrong);
+  background: var(--panel);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -357,8 +367,8 @@ body{
 }
 
 .icon-btn:hover{
-  background: #f9fafb;
-  border-color: rgba(26,32,44,0.2);
+  background: var(--hover);
+  border-color: var(--borderStrong);
 }
 
 /* ---------- Buttons ---------- */
@@ -386,13 +396,13 @@ body{
 
 .btn-primary{
   background: var(--accent);
-  color: #fff;
-  box-shadow: 0 4px 12px rgba(0,181,216,0.25);
+  color: var(--panel);
+  box-shadow: 0 4px 12px var(--accentShadow);
 }
 
 .btn-primary:hover:not(:disabled){
-  background: #00a3c4;
-  box-shadow: 0 6px 16px rgba(0,181,216,0.35);
+  background: var(--accentHover);
+  box-shadow: 0 6px 16px var(--accentShadowHover);
 }
 
 .btn-send{
@@ -400,25 +410,25 @@ body{
   width: 48px;
   padding: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--panel);
   border: none;
-  box-shadow: 0 4px 12px rgba(0,181,216,0.25);
+  box-shadow: 0 4px 12px var(--accentShadowHover);
 }
 
 .btn-send:hover:not(:disabled){
-  background: #00a3c4;
-  box-shadow: 0 6px 16px rgba(0,181,216,0.35);
+  background: var(--accentHover);
+  box-shadow: 0 6px 16px var(--accentShadowHover);
 }
 
 .btn-ghost{
   background: transparent;
   color: var(--text);
-  border-color: #e5e7eb;
+  border-color: var(--borderStrong);
 }
 
 .btn-ghost:hover{
-  background: #f9fafb;
-  border-color: rgba(26,32,44,0.2);
+  background: var(--hover);
+  border-color: var(--borderStrong);
 }
 
 /* ---------- Login Page ---------- */
@@ -460,10 +470,10 @@ body{
 .auth-form input{
   height: 48px;
   border-radius: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--borderStrong);
   padding: 0 16px;
   outline: none;
-  background: #fff;
+  background: var(--panel);
   color: var(--text);
   font-size: 15px;
   transition: all 120ms ease;
@@ -486,8 +496,8 @@ body{
 }
 
 .error{
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid var(--error);
+  background: var(--errorBackground);
   color: var(--text);
   padding: 12px 14px;
   border-radius: 12px;
