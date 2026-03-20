@@ -1,7 +1,7 @@
 """Integration tests for PR2 request lifecycle telemetry.
 
-These tests exercise the /api/query endpoint with observability toggles enabled/disabled
-and assert emitted JSON logs for events and EMF metrics.
+These tests exercise the /api/query endpoint with OBS_LOG_TARGET values and
+assert emitted JSON logs for events and metric payloads.
 """
 
 import json
@@ -42,8 +42,7 @@ def mock_router() -> MagicMock:
 @pytest.fixture
 def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
     monkeypatch.setenv("DEV_MODE", "true")
-    monkeypatch.setenv("OBSERVABILITY_ENABLED", "true")
-    monkeypatch.setenv("OBSERVABILITY_EMF_ENABLED", "true")
+    monkeypatch.setenv("OBS_LOG_TARGET", "local")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
@@ -57,8 +56,7 @@ def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock
 @pytest.fixture
 def disabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
     monkeypatch.setenv("DEV_MODE", "true")
-    monkeypatch.setenv("OBSERVABILITY_ENABLED", "false")
-    monkeypatch.setenv("OBSERVABILITY_EMF_ENABLED", "true")
+    monkeypatch.setenv("OBS_LOG_TARGET", "off")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app

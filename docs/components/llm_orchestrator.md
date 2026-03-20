@@ -23,18 +23,16 @@ For general project setup (Docker, containers, environment), see `docs/setup.md`
 
 The orchestrator's environment variables are defined in `infra/docker/.env` (template: `.env.example`). Key variables this component reads:
 
-| Variable                          | Purpose                                          | Notes                                                                       |
-| --------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------- |
-| `API_KEY`                         | Auth token for API access                        | Any string in local dev                                                     |
-| `DEV_MODE`                        | Set `true` to bypass auth entirely               | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
-| `AWS_REGION`                      | AWS region                                       | Default: `us-east-1`                                                        |
-| `BEDROCK_MODEL_ID`                | Claude model ID                                  | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`)        |
-| `BEDROCK_KB_ID`                   | Bedrock Knowledge Base ID                        | Get from AWS or ask in discord                                              |
-| `MCP_SERVER_URL`                  | MCP server endpoint                              | Set by docker-compose to `http://mcp-server:8000`                           |
-| `FRONTEND_URL`                    | Optional extra CORS origin                       | Added to the allow-list alongside localhost ports                           |
-| `OBSERVABILITY_ENABLED`     | Enables structured observability events/metrics  | Default `false`; set to `true` in production                                |
-| `OBSERVABILITY_EMF_ENABLED`     | Enables CloudWatch EMF metric payload emission   | Default `false`; set to `true` in production to emit CloudWatch metrics      |
-| `OBSERVABILITY_ENV`             | Environment label attached to telemetry payloads | Default `development`; typically `development` or `production`              |
+| Variable           | Purpose                                | Notes                                                                       |
+| ------------------ | -------------------------------------- | --------------------------------------------------------------------------- |
+| `API_KEY`          | Auth token for API access              | Any string in local dev                                                     |
+| `DEV_MODE`         | Set `true` to bypass auth entirely     | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
+| `AWS_REGION`       | AWS region                             | Default: `us-east-1`                                                        |
+| `BEDROCK_MODEL_ID` | Claude model ID                        | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`)        |
+| `BEDROCK_KB_ID`    | Bedrock Knowledge Base ID              | Get from AWS or ask in discord                                              |
+| `MCP_SERVER_URL`   | MCP server endpoint                    | Set by docker-compose to `http://mcp-server:8000`                           |
+| `FRONTEND_URL`     | Optional extra CORS origin             | Added to the allow-list alongside localhost ports                           |
+| `OBS_LOG_TARGET`   | Routes structured observability writes | `off`, `local`, `cloudwatch`, `local+cloudwatch`; local-first by default    |
 
 Verify it's running: `curl http://localhost:8080/health`
 
@@ -90,7 +88,7 @@ llm-orchestrator/
 │   ├── main.py                 # FastAPI app, lifespan startup, routes
 │   ├── models.py               # Pydantic request/response models
 │   ├── conversation_manager.py # In-memory conversation store
-│   ├── observability.py        # Structured events + CloudWatch EMF helpers
+│   ├── observability.py        # Structured events + metric payload helpers
 │   └── services/
 │       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
@@ -131,7 +129,14 @@ Request-level observability in PR2 emits:
 
 - Event: `orchestrator.query.request.started`
 - Event: `orchestrator.query.request.completed`
-- Metric: `orchestrator.query.duration_ms` (CloudWatch EMF)
+- Metric: `orchestrator.query.duration_ms` (structured metric payload in logs)
+
+Observability routing is local-first and controlled by `OBS_LOG_TARGET`:
+
+- `off`: disable structured observability emission
+- `local`: emit structured events/metrics to local stdout (`docker compose logs`)
+- `cloudwatch`: emit to local stdout and mirror the same payloads to CloudWatch
+- `local+cloudwatch`: same as `cloudwatch` with explicit dual-target naming
 
 Correlation IDs come from `X-Request-ID` (preferred) or `X-Trace-ID`, with a generated fallback when headers are absent.
 
@@ -269,7 +274,7 @@ A: This is handled automatically. `BedrockService.converse()` retries `Throttlin
 A: Return a helpful message: "I couldn't find information about that. Please try rephrasing your question."
 
 **Q: Where do logs go?**
-A: Local: stdout (view with `docker compose logs llm-orchestrator`). Production: AWS CloudWatch.
+A: `OBS_LOG_TARGET=local` writes to stdout (view with `docker compose logs llm-orchestrator`). `OBS_LOG_TARGET=cloudwatch` and `local+cloudwatch` keep local stdout and mirror the same structured payloads to AWS CloudWatch.
 
 ---
 

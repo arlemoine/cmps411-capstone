@@ -125,9 +125,8 @@ async def lifespan(app: FastAPI):
     obs_config = load_observability_config(os.environ)
     app.state.observability_config = obs_config
     logger.info(
-        "Observability config loaded (enabled=%s, emf_enabled=%s, sample_rate=%.2f, env=%s)",
-        obs_config.enabled,
-        obs_config.emf_enabled,
+        "Observability config loaded (target=%s, sample_rate=%.2f, env=%s)",
+        obs_config.log_target.value,
         obs_config.sample_rate,
         obs_config.environment,
     )

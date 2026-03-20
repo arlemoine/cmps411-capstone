@@ -35,6 +35,7 @@ services:
       - .env
     environment:
       - MCP_SERVER_URL=http://mcp-server:8000
+      - OBS_LOG_TARGET=${OBS_LOG_TARGET:-local}
     networks:
       - capstone
     depends_on:
@@ -87,4 +88,3 @@ networks:
 volumes:
   postgres_data:
   chat_ui_node_modules:
-

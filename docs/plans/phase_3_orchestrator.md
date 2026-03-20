@@ -287,19 +287,19 @@ Map tool names to friendly display strings in the frontend. The backend only sen
 
 ### What to Log
 
-| Field | Description |
-| ------- | ------------- |
-| `timestamp` | When the request was received |
-| `request_id` | Unique ID per request |
-| `user_id` | Who made the request (from PR 2, or API key hash) |
-| `conversation_id` | Conversation context |
-| `query` | The user's question |
-| `tools_called` | List of tool names invoked |
-| `response_text` | The assistant's response |
-| `sources` | Source citations returned |
-| `status_code` | HTTP status of the response |
-| `latency_ms` | Total request duration |
-| `ip_address` | Client IP |
+| Field             | Description                                       |
+| ----------------- | ------------------------------------------------- |
+| `timestamp`       | When the request was received                     |
+| `request_id`      | Unique ID per request                             |
+| `user_id`         | Who made the request (from PR 2, or API key hash) |
+| `conversation_id` | Conversation context                              |
+| `query`           | The user's question                               |
+| `tools_called`    | List of tool names invoked                        |
+| `response_text`   | The assistant's response                          |
+| `sources`         | Source citations returned                         |
+| `status_code`     | HTTP status of the response                       |
+| `latency_ms`      | Total request duration                            |
+| `ip_address`      | Client IP                                         |
 
 ### Audit Log Storage Options
 
@@ -327,7 +327,13 @@ CREATE TABLE audit_log (
 
 #### Option B: Structured logging (standalone, no DB dependency)
 
-Emit structured JSON log lines that can be ingested by CloudWatch, ELK, etc.:
+Emit structured JSON log lines to local stdout first. Route/mirror behavior is controlled by `OBS_LOG_TARGET`:
+
+- `local`: local stdout only
+- `cloudwatch` / `local+cloudwatch`: same local stdout plus CloudWatch mirror
+- `off`: disable emission
+
+Example payload emission:
 
 ```python
 logger.info("audit", extra={
@@ -379,10 +385,10 @@ Response:
 
 ```json
 {
-    "document_id": "doc_<uuid>",
-    "filename": "diabetes_protocol.pdf",
-    "s3_key": "documents/diabetes_protocol.pdf",
-    "status": "processing"
+  "document_id": "doc_<uuid>",
+  "filename": "diabetes_protocol.pdf",
+  "s3_key": "documents/diabetes_protocol.pdf",
+  "status": "processing"
 }
 ```
 
@@ -434,14 +440,14 @@ These can be deferred to a follow-up PR.
 
 ## Implementation Order
 
-| PR | Depends On | Effort | Blocked By |
-| ---- | ----------- | -------- | ------------ |
-| 1. DB + conversation persistence | Nothing | Large | Infra: docker-compose update |
-| 2. User identity + profiles | PR 1 | Medium | Auth design decision |
-| 3. CloudFront source URLs | Nothing | Small | Infra: CloudFront distribution |
-| 4. Streaming + tool indicators | Nothing | Large | Frontend: EventSource client |
-| 5. Audit logging | Ideally PR 1 | Medium | Nothing (can use structured logs) |
-| 6. KB upload endpoint | Nothing | Medium | RAG pipeline S3 trigger |
+| PR                               | Depends On   | Effort | Blocked By                        |
+| -------------------------------- | ------------ | ------ | --------------------------------- |
+| 1. DB + conversation persistence | Nothing      | Large  | Infra: docker-compose update      |
+| 2. User identity + profiles      | PR 1         | Medium | Auth design decision              |
+| 3. CloudFront source URLs        | Nothing      | Small  | Infra: CloudFront distribution    |
+| 4. Streaming + tool indicators   | Nothing      | Large  | Frontend: EventSource client      |
+| 5. Audit logging                 | Ideally PR 1 | Medium | Nothing (can use structured logs) |
+| 6. KB upload endpoint            | Nothing      | Medium | RAG pipeline S3 trigger           |
 
 PRs 1, 3, 4, and 6 have no code dependencies on each other and can be developed in parallel on separate branches. PRs 2 and 5 depend on PR 1.
 

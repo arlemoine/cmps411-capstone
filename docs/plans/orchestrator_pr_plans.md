@@ -12,33 +12,37 @@ Use it as the source of truth across sessions.
 3. Keep scope limited to llm-orchestrator unless explicitly expanded.
 4. For cross-cutting work, list infra asks under "Infra Handoff" instead of editing infra files from this plan.
 
-## Active Plan (March 18, 2026)
+## Active Plan (March 20, 2026)
 
 ### Current Focus
 
-- PR3 is the active implementation target.
-- PR2 has been implemented and moved to Completed PRs.
+- Adopt local-first observability for rapid iteration.
+- Keep telemetry scope focused on `POST /api/query` latency and error causality.
+- PR3 is the active implementation target; PR4-PR6 continue as scoped follow-ons.
 
-### PR3: Agentic Workflow Telemetry
+### PR3: API Query Workflow Telemetry
 
-- Instrument QueryRouter iteration lifecycle and tool dispatch.
-- Emit iteration and dispatch latency metrics.
+- Instrument `QueryRouter` iteration lifecycle and tool dispatch for `POST /api/query`.
+- Emit stage timings for latency/error RCA: iteration count, dispatch duration, and loop outcome.
+- Keep event volume low via summary events plus slow/error detail events.
 - Preserve routing behavior.
 
 ### PR4: External Boundary Telemetry
 
-- Instrument Bedrock converse latency and retry telemetry.
-- Instrument RAG retrieve latency and chunk counts.
-- Instrument MCP tool call latency and error classes.
+- Instrument only `api/query` external waits: Bedrock converse, RAG retrieve, MCP tool call.
+- Capture latency, retry count, chunk/tool metadata, and error class with stage attribution.
+- Preserve existing response contracts and status mappings.
 
 ### PR5: Telemetry Schema Hardening
 
-- Standardize telemetry fields across endpoint, router, and services.
-- Ensure failure paths include stage attribution.
+- Standardize minimal telemetry fields shared by endpoint, router, and service-stage events.
+- Require `request_id`, `conversation_id` (when available), `stage`, `status`, `duration_ms`, and `error_class` (if any).
+- Ensure all failure paths include stage attribution.
 
 ### PR6: Infra Handoff Document
 
 - Produce orchestrator-local handoff document for infra owner.
+- Document single routing variable `OBS_LOG_TARGET` and behavior by value.
 - Include required env vars, optional IAM asks, and deployment validation checklist.
 
 ## Planned PRs (Template)
@@ -70,19 +74,27 @@ Use it as the source of truth across sessions.
 
 ## Infra Handoff
 
-- Required ECS env vars (3 total):
-  - `OBSERVABILITY_ENABLED` (`true`/`false`) — Master toggle; `false` disables all telemetry.
-  - `OBSERVABILITY_EMF_ENABLED` (`true`/`false`) — Separate toggle for CloudWatch EMF metrics cost; `false` keeps events but skips EMF payloads.
-  - `OBSERVABILITY_ENV` (e.g., `development`, `production`) — Environment label attached to all telemetry for dashboard filtering.
-- Hardcoded values (not configurable):
+- Required ECS env vars (1 total):
+  - `OBS_LOG_TARGET` — Single routing mode for observability writes.
+    - `off`: disable structured observability events and metrics.
+    - `local`: write structured observability logs to local stdout only.
+    - `cloudwatch`: write structured observability logs to stdout and mirror to CloudWatch via existing ECS logging.
+    - `local+cloudwatch`: same behavior as `cloudwatch`, explicit dual-target naming for team clarity.
+- Hardcoded values (current implementation):
   - Metrics namespace: `HealthcareAI/Orchestrator` (app-specific, not environment-specific).
-  - Sample rate: `1.0` (100%; derived from environment name but currently same for all environments).
+  - Sample rate: `1.0` (100%; currently fixed).
 - Optional IAM permissions:
-  - None required beyond existing CloudWatch log ingestion path (EMF metrics are emitted via structured logs).
-- CloudWatch verification steps:
-  - Confirm JSON log events with `event=orchestrator.query.request.started` and `event=orchestrator.query.request.completed`.
-  - Confirm EMF payloads include metric name `orchestrator.query.duration_ms`.
-  - Validate dimensions include `endpoint=/api/query` and `status=success|error`.
+  - `OBS_LOG_TARGET=local`: none beyond container log collection.
+  - `OBS_LOG_TARGET=cloudwatch` or `local+cloudwatch`: use existing ECS/CloudWatch log delivery path; no direct CloudWatch Metrics API calls required.
+- Verification steps:
+  - Local verification (all non-`off` targets): confirm JSON log events with `event=orchestrator.query.request.started` and `event=orchestrator.query.request.completed`.
+  - Local verification (all non-`off` targets): confirm structured metric payload includes `orchestrator.query.duration_ms`.
+  - Mirror verification (`cloudwatch` or `local+cloudwatch`): confirm the same JSON payloads appear in CloudWatch log streams.
 - Rollback toggles:
-  - Set `OBSERVABILITY_ENABLED=false` to disable all PR2 telemetry emission.
-  - Set `OBSERVABILITY_EMF_ENABLED=false` (with observability still enabled) to keep events but disable EMF metrics.
+  - Set `OBS_LOG_TARGET=off` to disable observability emission.
+  - Set `OBS_LOG_TARGET=local` to keep local rapid-iteration visibility while disabling CloudWatch mirror.
+
+## Alignment Checkpoint (March 20, 2026)
+
+- Planning and docs use a local-first model with optional CloudWatch mirror controlled by `OBS_LOG_TARGET`.
+- Observability scope is intentionally focused on `POST /api/query` latency and error causality.
