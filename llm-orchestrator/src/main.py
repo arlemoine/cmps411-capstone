@@ -165,7 +165,12 @@ async def lifespan(app: FastAPI):
         try:
             bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
             rag_svc = RAGService(region=aws_region, kb_id=bedrock_kb_id)
-            app.state.query_router = QueryRouter(bedrock=bedrock_svc, rag=rag_svc, mcp=mcp_svc)
+            app.state.query_router = QueryRouter(
+                bedrock=bedrock_svc,
+                rag=rag_svc,
+                mcp=mcp_svc,
+                obs_config=obs_config,
+            )
             logger.info(
                 "Query router initialized (model=%s, kb=%s, mcp=%s)",
                 bedrock_model_id, bedrock_kb_id, mcp_server_url,
