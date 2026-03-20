@@ -15,10 +15,23 @@ import time
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Mapping
 
 DEFAULT_ENVIRONMENT = "development"
 DEFAULT_METRICS_NAMESPACE = "HealthcareAI/Orchestrator"
+
+
+class ObsLogTarget(str, Enum):
+    """Routing mode for observability log writes."""
+
+    OFF = "off"
+    LOCAL = "local"
+    CLOUDWATCH = "cloudwatch"
+    LOCAL_AND_CLOUDWATCH = "local+cloudwatch"
+
+
+_DEFAULT_LOG_TARGET = ObsLogTarget.LOCAL
 
 _request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 _conversation_id_var: ContextVar[str | None] = ContextVar("conversation_id", default=None)
@@ -43,15 +56,18 @@ _RESERVED_METRIC_KEYS = frozenset({
 @dataclass(frozen=True)
 class ObservabilityConfig:
     """Runtime configuration for observability emitters.
-    
+
     Metrics namespace is hardcoded to 'HealthcareAI/Orchestrator' and should not be varied per environment.
     Sample rate is derived from the environment name, not configurable via env vars.
     """
 
-    enabled: bool = False
-    emf_enabled: bool = False
+    log_target: ObsLogTarget = _DEFAULT_LOG_TARGET
     sample_rate: float = 1.0
     environment: str = DEFAULT_ENVIRONMENT
+
+    @property
+    def enabled(self) -> bool:
+        return self.log_target != ObsLogTarget.OFF
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -67,9 +83,30 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
     return default
 
 
+def _parse_log_target(value: str | None) -> ObsLogTarget | None:
+    if value is None:
+        return None
+
+    normalized = value.strip().lower()
+    for target in ObsLogTarget:
+        if target.value == normalized:
+            return target
+    return None
+
+
+def _derive_legacy_log_target(source: Mapping[str, str]) -> ObsLogTarget | None:
+    legacy_enabled = source.get("OBSERVABILITY_ENABLED")
+    legacy_emf_enabled = source.get("OBSERVABILITY_EMF_ENABLED")
+
+    if legacy_enabled is None and legacy_emf_enabled is None:
+        return None
+
+    return ObsLogTarget.LOCAL if _parse_bool(legacy_enabled, default=False) else ObsLogTarget.OFF
+
+
 def _derive_sample_rate(environment: str) -> float:
     """Derive sample rate from environment.
-    
+
     For now, all environments use 1.0 (100% sampling).
     This can be tuned later (e.g., production: 0.1 at high traffic)
     without requiring env var changes.
@@ -79,12 +116,17 @@ def _derive_sample_rate(environment: str) -> float:
 
 def load_observability_config(env: Mapping[str, str] | None = None) -> ObservabilityConfig:
     """Build ObservabilityConfig from environment variables.
-    
-    Required env vars:
-      - OBSERVABILITY_ENABLED: 'true' or 'false' (enables/disables all telemetry)
-      - OBSERVABILITY_EMF_ENABLED: 'true' or 'false' (enables CloudWatch EMF metrics)
+
+        Preferred env var:
+            - OBS_LOG_TARGET: one of 'off', 'local', 'cloudwatch', 'local+cloudwatch'
+
+        Transitional fallback (legacy):
+            - OBSERVABILITY_ENABLED and OBSERVABILITY_EMF_ENABLED are still accepted if OBS_LOG_TARGET is unset.
+                Legacy semantics map to: enabled=true -> 'local', enabled=false -> 'off'.
+
+        Optional env var:
       - OBSERVABILITY_ENV: environment name (e.g., 'development', 'production')
-    
+
     Not configurable (hardcoded):
       - Metrics namespace: 'HealthcareAI/Orchestrator'
       - Sample rate: Derived from environment name (currently 1.0 for all)
@@ -92,9 +134,21 @@ def load_observability_config(env: Mapping[str, str] | None = None) -> Observabi
     source = env if env is not None else os.environ
     environment = source.get("OBSERVABILITY_ENV", DEFAULT_ENVIRONMENT)
 
+    raw_target = source.get("OBS_LOG_TARGET")
+    log_target = _parse_log_target(raw_target)
+    if log_target is None:
+        if raw_target is not None:
+            logging.getLogger("orchestrator.observability").warning(
+                "Invalid OBS_LOG_TARGET=%r; defaulting to %s",
+                raw_target,
+                _DEFAULT_LOG_TARGET.value,
+            )
+            log_target = _DEFAULT_LOG_TARGET
+        else:
+            log_target = _derive_legacy_log_target(source) or _DEFAULT_LOG_TARGET
+
     return ObservabilityConfig(
-        enabled=_parse_bool(source.get("OBSERVABILITY_ENABLED"), default=False),
-        emf_enabled=_parse_bool(source.get("OBSERVABILITY_EMF_ENABLED"), default=False),
+        log_target=log_target,
         sample_rate=_derive_sample_rate(environment),
         environment=environment,
     )
@@ -220,7 +274,7 @@ def emit_metric(
         )
 
     cfg = config or load_observability_config()
-    if not cfg.enabled or not cfg.emf_enabled:
+    if not cfg.enabled:
         return
     if not should_emit(cfg.sample_rate, random_value=random_value):
         return
@@ -265,6 +319,7 @@ def emit_metric(
 __all__ = [
     "DEFAULT_ENVIRONMENT",
     "DEFAULT_METRICS_NAMESPACE",
+    "ObsLogTarget",
     "ObservabilityConfig",
     "clear_request_context",
     "emit_event",

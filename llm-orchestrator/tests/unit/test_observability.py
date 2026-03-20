@@ -31,24 +31,45 @@ class TestObservabilityConfig:
     def test_load_observability_config_defaults(self):
         cfg = obs.load_observability_config(env={})
 
-        assert cfg.enabled is False
-        assert cfg.emf_enabled is False
+        assert cfg.log_target == obs.ObsLogTarget.LOCAL
+        assert cfg.enabled is True
         assert cfg.sample_rate == 1.0
         assert cfg.environment == "development"
 
-    def test_load_observability_config_parses_values(self):
+    def test_load_observability_config_parses_target(self):
         cfg = obs.load_observability_config(
             env={
-                "OBSERVABILITY_ENABLED": "true",
-                "OBSERVABILITY_EMF_ENABLED": "1",
+                "OBS_LOG_TARGET": "local+cloudwatch",
                 "OBSERVABILITY_ENV": "production",
             }
         )
 
+        assert cfg.log_target == obs.ObsLogTarget.LOCAL_AND_CLOUDWATCH
         assert cfg.enabled is True
-        assert cfg.emf_enabled is True
         assert cfg.sample_rate == 1.0  # Derived from environment, not env var
         assert cfg.environment == "production"
+
+    def test_load_observability_config_legacy_fallback(self):
+        cfg = obs.load_observability_config(
+            env={
+                "OBSERVABILITY_ENABLED": "false",
+                "OBSERVABILITY_EMF_ENABLED": "true",
+            }
+        )
+
+        assert cfg.log_target == obs.ObsLogTarget.OFF
+        assert cfg.enabled is False
+
+    def test_load_observability_config_invalid_target_defaults_to_local(self):
+        cfg = obs.load_observability_config(
+            env={
+                "OBS_LOG_TARGET": "not-a-target",
+                "OBSERVABILITY_ENV": "test",
+            }
+        )
+
+        assert cfg.log_target == obs.ObsLogTarget.LOCAL
+        assert cfg.enabled is True
 
     def test_derive_sample_rate_from_environment(self):
         # Sample rate is derived from environment; currently all return 1.0
@@ -98,7 +119,11 @@ class TestEmitEvent:
 
     def test_emit_event_outputs_expected_payload(self):
         logger, stream = _make_logger("test.observability.event")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=False, sample_rate=1.0, environment="test")
+        cfg = obs.ObservabilityConfig(
+            log_target=obs.ObsLogTarget.LOCAL,
+            sample_rate=1.0,
+            environment="test",
+        )
 
         obs.set_request_context(request_id="req-1", conversation_id="conv-1")
         obs.emit_event(
@@ -119,7 +144,7 @@ class TestEmitEvent:
 
     def test_emit_event_respects_sampling_gate(self):
         logger, stream = _make_logger("test.observability.event.sampling")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=False, sample_rate=0.25)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=0.25)
 
         obs.emit_event("sampled_event", logger=logger, config=cfg, random_value=0.9)
 
@@ -127,7 +152,7 @@ class TestEmitEvent:
 
     def test_emit_event_skips_when_disabled(self):
         logger, stream = _make_logger("test.observability.event.disabled")
-        cfg = obs.ObservabilityConfig(enabled=False, emf_enabled=False, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.OFF, sample_rate=1.0)
 
         obs.emit_event("disabled_event", logger=logger, config=cfg)
 
@@ -135,7 +160,7 @@ class TestEmitEvent:
 
     def test_emit_event_rejects_reserved_key_collision(self):
         logger, stream = _make_logger("test.observability.event.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=False, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_event(
@@ -159,8 +184,7 @@ class TestEmitMetric:
     def test_emit_metric_outputs_emf_payload(self):
         logger, stream = _make_logger("test.observability.metric")
         cfg = obs.ObservabilityConfig(
-            enabled=True,
-            emf_enabled=True,
+            log_target=obs.ObsLogTarget.LOCAL,
             sample_rate=1.0,
             environment="test",
         )
@@ -191,9 +215,9 @@ class TestEmitMetric:
         assert metric_def["Name"] == "QueryLatencyMs"
         assert metric_def["Unit"] == "Milliseconds"
 
-    def test_emit_metric_skips_when_emf_disabled(self):
+    def test_emit_metric_skips_when_target_is_off(self):
         logger, stream = _make_logger("test.observability.metric.disabled")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=False, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.OFF, sample_rate=1.0)
 
         obs.emit_metric("QueryCount", 1, logger=logger, config=cfg)
 
@@ -201,7 +225,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_reserved_key_in_dimensions(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -214,7 +238,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_metric_name_in_dimensions(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -227,7 +251,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_reserved_key_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -240,7 +264,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_metric_name_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -253,7 +277,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_dimension_key_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -267,7 +291,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_non_finite_metric_value(self):
         logger, stream = _make_logger("test.observability.metric.non_finite")
-        cfg = obs.ObservabilityConfig(enabled=True, emf_enabled=True, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="must be finite"):
             obs.emit_metric("TestMetric", float("nan"), logger=logger, config=cfg)
