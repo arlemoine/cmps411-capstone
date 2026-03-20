@@ -14,17 +14,10 @@ Use it as the source of truth across sessions.
 
 ## Active Plan (March 18, 2026)
 
-### PR1: Observability Foundation
+### Current Focus
 
-- Add observability helpers module.
-- Add unit tests for config parsing, context propagation, sampling, event emission, and EMF metrics.
-- No endpoint behavior changes.
-
-### PR2: API Request Lifecycle Telemetry
-
-- Instrument /api/query request start and completion.
-- Add request_id propagation and total latency metrics.
-- Keep API response contracts unchanged.
+- PR3 is the active implementation target.
+- PR2 has been implemented and moved to Completed PRs.
 
 ### PR3: Agentic Workflow Telemetry
 
@@ -60,11 +53,36 @@ Use it as the source of truth across sessions.
 
 ## Completed PRs
 
-- None yet.
+- PR1: Observability Foundation (Merged PR #23)
+  - Added observability helpers module.
+  - Added unit tests for config parsing, context propagation, sampling, event emission, and EMF metrics.
+  - Added payload hardening to prevent metric/dimension overwrite collisions.
+  - Added non-finite float rejection for sample rate and metric value.
+  - Preserved endpoint behavior (no API contract changes).
 
-## Infra Handoff (Template)
+- PR2: API Request Lifecycle Telemetry
+  - Loaded `ObservabilityConfig` at startup and stored it on `app.state`.
+  - Added request context middleware with `X-Request-ID` / `X-Trace-ID` support and generated fallback IDs.
+  - Added `/api/query` lifecycle events (`started`, `completed`) and total duration EMF metric (`orchestrator.query.duration_ms`).
+  - Added conversation correlation by setting `conversation_id` in request context once resolved.
+  - Preserved response contracts and status mappings while adding telemetry for success/failure paths.
+  - Added integration coverage in `llm-orchestrator/tests/integration/test_query_observability.py`.
 
-- Required ECS env vars:
+## Infra Handoff
+
+- Required ECS env vars (3 total):
+  - `OBSERVABILITY_ENABLED` (`true`/`false`) — Master toggle; `false` disables all telemetry.
+  - `OBSERVABILITY_EMF_ENABLED` (`true`/`false`) — Separate toggle for CloudWatch EMF metrics cost; `false` keeps events but skips EMF payloads.
+  - `OBSERVABILITY_ENV` (e.g., `development`, `production`) — Environment label attached to all telemetry for dashboard filtering.
+- Hardcoded values (not configurable):
+  - Metrics namespace: `HealthcareAI/Orchestrator` (app-specific, not environment-specific).
+  - Sample rate: `1.0` (100%; derived from environment name but currently same for all environments).
 - Optional IAM permissions:
+  - None required beyond existing CloudWatch log ingestion path (EMF metrics are emitted via structured logs).
 - CloudWatch verification steps:
+  - Confirm JSON log events with `event=orchestrator.query.request.started` and `event=orchestrator.query.request.completed`.
+  - Confirm EMF payloads include metric name `orchestrator.query.duration_ms`.
+  - Validate dimensions include `endpoint=/api/query` and `status=success|error`.
 - Rollback toggles:
+  - Set `OBSERVABILITY_ENABLED=false` to disable all PR2 telemetry emission.
+  - Set `OBSERVABILITY_EMF_ENABLED=false` (with observability still enabled) to keep events but disable EMF metrics.

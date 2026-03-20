@@ -35,42 +35,26 @@ class TestObservabilityConfig:
         assert cfg.emf_enabled is False
         assert cfg.sample_rate == 1.0
         assert cfg.environment == "development"
-        assert cfg.metrics_namespace == "HealthcareAI/Orchestrator"
 
     def test_load_observability_config_parses_values(self):
         cfg = obs.load_observability_config(
             env={
                 "OBSERVABILITY_ENABLED": "true",
                 "OBSERVABILITY_EMF_ENABLED": "1",
-                "OBSERVABILITY_SAMPLE_RATE": "0.25",
-                "OBSERVABILITY_ENV": "test",
-                "OBSERVABILITY_METRICS_NAMESPACE": "Custom/NS",
+                "OBSERVABILITY_ENV": "production",
             }
         )
 
         assert cfg.enabled is True
         assert cfg.emf_enabled is True
-        assert cfg.sample_rate == 0.25
-        assert cfg.environment == "test"
-        assert cfg.metrics_namespace == "Custom/NS"
+        assert cfg.sample_rate == 1.0  # Derived from environment, not env var
+        assert cfg.environment == "production"
 
-    def test_load_observability_config_clamps_sample_rate(self):
-        cfg_low = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "-2"})
-        cfg_high = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "3"})
-        cfg_bad = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "bad"})
-
-        assert cfg_low.sample_rate == 0.0
-        assert cfg_high.sample_rate == 1.0
-        assert cfg_bad.sample_rate == 1.0
-
-    def test_load_observability_config_rejects_non_finite_sample_rate(self):
-        cfg_nan = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "nan"})
-        cfg_inf = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "inf"})
-        cfg_ninf = obs.load_observability_config(env={"OBSERVABILITY_SAMPLE_RATE": "-inf"})
-
-        assert cfg_nan.sample_rate == 1.0
-        assert cfg_inf.sample_rate == 1.0
-        assert cfg_ninf.sample_rate == 1.0
+    def test_derive_sample_rate_from_environment(self):
+        # Sample rate is derived from environment; currently all return 1.0
+        assert obs._derive_sample_rate("development") == 1.0
+        assert obs._derive_sample_rate("production") == 1.0
+        assert obs._derive_sample_rate("test") == 1.0
 
 
 class TestRequestContext:
@@ -179,7 +163,6 @@ class TestEmitMetric:
             emf_enabled=True,
             sample_rate=1.0,
             environment="test",
-            metrics_namespace="HealthcareAI/Test",
         )
 
         obs.set_request_context(request_id="req-2", conversation_id="conv-2")
@@ -202,7 +185,8 @@ class TestEmitMetric:
         assert payload["conversation_id"] == "conv-2"
         assert payload["environment"] == "test"
         assert "_aws" in payload
-        assert payload["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "HealthcareAI/Test"
+        # Namespace is hardcoded to DEFAULT_METRICS_NAMESPACE
+        assert payload["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "HealthcareAI/Orchestrator"
         metric_def = payload["_aws"]["CloudWatchMetrics"][0]["Metrics"][0]
         assert metric_def["Name"] == "QueryLatencyMs"
         assert metric_def["Unit"] == "Milliseconds"
