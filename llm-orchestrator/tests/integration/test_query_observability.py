@@ -41,6 +41,7 @@ def mock_router() -> MagicMock:
 
 @pytest.fixture
 def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
+    monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBSERVABILITY_ENABLED", "true")
     monkeypatch.setenv("OBSERVABILITY_EMF_ENABLED", "true")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
@@ -55,6 +56,7 @@ def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock
 
 @pytest.fixture
 def disabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
+    monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBSERVABILITY_ENABLED", "false")
     monkeypatch.setenv("OBSERVABILITY_EMF_ENABLED", "true")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
