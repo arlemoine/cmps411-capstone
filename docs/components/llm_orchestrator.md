@@ -23,15 +23,18 @@ For general project setup (Docker, containers, environment), see `docs/setup.md`
 
 The orchestrator's environment variables are defined in `infra/docker/.env` (template: `.env.example`). Key variables this component reads:
 
-| Variable | Purpose | Notes |
-| --- | --- | --- |
-| `API_KEY` | Auth token for API access | Any string in local dev |
-| `DEV_MODE` | Set `true` to bypass auth entirely | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
-| `AWS_REGION` | AWS region | Default: `us-east-1` |
-| `BEDROCK_MODEL_ID` | Claude model ID | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`) |
-| `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | Get from AWS or ask in discord |
-| `MCP_SERVER_URL` | MCP server endpoint | Set by docker-compose to `http://mcp-server:8000` |
-| `FRONTEND_URL` | Optional extra CORS origin | Added to the allow-list alongside localhost ports |
+| Variable                          | Purpose                                          | Notes                                                                       |
+| --------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------- |
+| `API_KEY`                         | Auth token for API access                        | Any string in local dev                                                     |
+| `DEV_MODE`                        | Set `true` to bypass auth entirely               | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
+| `AWS_REGION`                      | AWS region                                       | Default: `us-east-1`                                                        |
+| `BEDROCK_MODEL_ID`                | Claude model ID                                  | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`)        |
+| `BEDROCK_KB_ID`                   | Bedrock Knowledge Base ID                        | Get from AWS or ask in discord                                              |
+| `MCP_SERVER_URL`                  | MCP server endpoint                              | Set by docker-compose to `http://mcp-server:8000`                           |
+| `FRONTEND_URL`                    | Optional extra CORS origin                       | Added to the allow-list alongside localhost ports                           |
+| `OBSERVABILITY_ENABLED`     | Enables structured observability events/metrics  | Default `false`; set to `true` in production                                |
+| `OBSERVABILITY_EMF_ENABLED`     | Enables CloudWatch EMF metric payload emission   | Default `false`; set to `true` in production to emit CloudWatch metrics      |
+| `OBSERVABILITY_ENV`             | Environment label attached to telemetry payloads | Default `development`; typically `development` or `production`              |
 
 Verify it's running: `curl http://localhost:8080/health`
 
@@ -87,6 +90,7 @@ llm-orchestrator/
 │   ├── main.py                 # FastAPI app, lifespan startup, routes
 │   ├── models.py               # Pydantic request/response models
 │   ├── conversation_manager.py # In-memory conversation store
+│   ├── observability.py        # Structured events + CloudWatch EMF helpers
 │   └── services/
 │       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
 │       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
@@ -105,27 +109,31 @@ llm-orchestrator/
         ├── test_auth.py
         ├── test_health.py
         ├── test_conversation.py
-        └── test_query.py
+        ├── test_query.py
+        └── test_query_observability.py
 ```
 
 ### Request Flow
 
-How a query moves through the code (`POST /api/query`) — **current Phase 1 flow**:
+How a query moves through the code (`POST /api/query`) — **current Phase 2 flow**:
 
-1. **`main.py:query_endpoint`** — auth check, rate limit, validate conversation_id format
-2. **`conversation_manager`** — get or create conversation, append user message
-3. **`rag_service.query()`** — orchestrates retrieval and generation:
-   - `_retrieve(query)` → calls `bedrock-agent-runtime.retrieve()` on the Knowledge Base
-   - `_build_context_block(chunks)` → formats numbered chunks `[1] text...`
-   - Appends context to the **user message** (not the system prompt)
-   - Calls `bedrock_service.invoke(system_prompt, messages)` with full conversation history
-4. **`bedrock_service.invoke()`** — calls the Bedrock **Converse API** (`client.converse()`)
-5. **`rag_service._build_sources()`** — builds `Source` objects with presigned S3 URLs
-6. **Back in `main.py`** — sets `conversation_id` on the response, saves assistant message to conversation store
+1. **`main.py:query_endpoint`** — auth/rate-limit checks, request lifecycle telemetry start, conversation resolution.
+2. **`conversation_manager`** — get existing history (or create conversation) and keep TTL metadata updated.
+3. **`query_router.process()`** — agentic Bedrock `tool_use` loop:
+   - Bedrock decides whether to call RAG and/or MCP tools.
+   - Router dispatches requested tools in parallel.
+   - Tool results are sent back to Bedrock until `end_turn`.
+4. **`rag_service.retrieve()` / `mcp_service.call_tool()`** — fetch document chunks and structured patient data.
+5. **`query_router._assemble_sources()`** — merges/renumbers RAG + MCP sources.
+6. **Back in `main.py`** — persist user + assistant messages, emit completion telemetry, return `QueryResponse`.
 
-The system prompt is defined in `rag_service.py` (`_SYSTEM_PROMPT`), not in `main.py`. It instructs Claude to cite sources inline using `[1]`, `[2]`, etc.
+Request-level observability in PR2 emits:
 
-> **Phase 2** replaces steps 3–5 with `query_router.process()` — an agentic loop where Claude calls tools (RAG and/or MCP) as needed. See [`docs/plans/phase_2_orchestrator.md`](../plans/phase_2_orchestrator.md) for the new flow.
+- Event: `orchestrator.query.request.started`
+- Event: `orchestrator.query.request.completed`
+- Metric: `orchestrator.query.duration_ms` (CloudWatch EMF)
+
+Correlation IDs come from `X-Request-ID` (preferred) or `X-Trace-ID`, with a generated fallback when headers are absent.
 
 ### Service Wiring
 
@@ -133,13 +141,20 @@ Services are created during app startup (lifespan) and stored on `app.state`:
 
 ```python
 # In lifespan():
+obs_config = load_observability_config(os.environ)
+app.state.observability_config = obs_config
+
+mcp_svc = MCPService(base_url=mcp_server_url)
+app.state.mcp_service = mcp_svc
+
 bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
-app.state.rag_service = RAGService(bedrock_svc, region=aws_region, kb_id=bedrock_kb_id)
+rag_svc = RAGService(region=aws_region, kb_id=bedrock_kb_id)
+app.state.query_router = QueryRouter(bedrock=bedrock_svc, rag=rag_svc, mcp=mcp_svc)
 ```
 
-Endpoints access services via `request.app.state.rag_service`. When adding a new service (e.g. MCP), follow this same pattern: create in lifespan, attach to `app.state`, access from endpoints.
+Endpoints access services via `request.app.state.<service>`. Keep this pattern for future service additions: create in lifespan, attach to `app.state`, use from endpoint handlers.
 
-If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is set to `None` and the query endpoint returns 503.
+If Bedrock or Knowledge Base configuration is missing, `app.state.query_router` is set to `None` and `/api/query` returns 503.
 
 ### Code Conventions
 
@@ -152,18 +167,18 @@ If `BEDROCK_MODEL_ID` or `BEDROCK_KB_ID` is missing, `app.state.rag_service` is 
 
 ### Error Handling
 
-| Error | Source | HTTP Status |
-| --- | --- | --- |
-| `BedrockServiceError` | `bedrock_service.py` | 502 (upstream error) |
-| `RAGServiceError` | `rag_service.py` | 502 (knowledge base retrieval error) |
-| `MCPServiceError` | `mcp_service.py` | 502 (patient data service error) |
-| `QueryRouterError` | `query_router.py` | 502 (query routing failed) |
-| Unhandled `Exception` | Any | 500 (internal server error) |
-| `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found) |
-| Pydantic validation failure | FastAPI / `models.py` | 400 (custom handler converts 422 → 400) |
-| Missing or invalid API key | `main.py:require_api_key` | 401 |
-| Rate limit exceeded | slowapi | 429 |
-| `query_router is None` | `main.py` | 503 (service not configured) |
+| Error                                  | Source                    | HTTP Status                             |
+| -------------------------------------- | ------------------------- | --------------------------------------- |
+| `BedrockServiceError`                  | `bedrock_service.py`      | 502 (upstream error)                    |
+| `RAGServiceError`                      | `rag_service.py`          | 502 (knowledge base retrieval error)    |
+| `MCPServiceError`                      | `mcp_service.py`          | 502 (patient data service error)        |
+| `QueryRouterError`                     | `query_router.py`         | 502 (query routing failed)              |
+| Unhandled `Exception`                  | Any                       | 500 (internal server error)             |
+| `ValueError` from conversation manager | `conversation_manager.py` | 404 (conversation not found)            |
+| Pydantic validation failure            | FastAPI / `models.py`     | 400 (custom handler converts 422 → 400) |
+| Missing or invalid API key             | `main.py:require_api_key` | 401                                     |
+| Rate limit exceeded                    | slowapi                   | 429                                     |
+| `query_router is None`                 | `main.py`                 | 503 (service not configured)            |
 
 **Note for frontend:** Error responses from `POST /api/query` with status 500 or 502 include a `conversation_id` field alongside the `error` field. This allows the client to preserve the conversation and let the user retry. See [api_specification.md](../api_specification.md) for the `QueryErrorResponse` interface.
 

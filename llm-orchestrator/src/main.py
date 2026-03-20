@@ -31,6 +31,16 @@ from models import (
     QueryRequest,
     QueryResponse,
 )
+from observability import (
+    clear_request_context,
+    emit_event,
+    emit_metric,
+    load_observability_config,
+    set_conversation_id,
+    set_request_context,
+    stage_timer_elapsed_ms,
+    stage_timer_start,
+)
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
@@ -41,6 +51,8 @@ from services.rag_service import RAGService, RAGServiceError
 VERSION = "0.1.0"
 
 _CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
+_REQUEST_ID_HEADER = "X-Request-ID"
+_TRACE_ID_HEADER = "X-Trace-ID"
 
 # ── Logging ───────────────────────────────────────────────────────
 
@@ -62,6 +74,14 @@ def _rate_limit_key(request: Request) -> str:
 limiter = Limiter(key_func=_rate_limit_key)
 
 conversation_manager = ConversationManager()
+
+
+def _resolve_request_id(request: Request) -> str:
+    """Resolve request_id from headers, falling back to a generated value."""
+    request_id = request.headers.get(_REQUEST_ID_HEADER) or request.headers.get(_TRACE_ID_HEADER)
+    if request_id:
+        return request_id
+    return f"req_{secrets.token_hex(12)}"
 
 # ── Startup / Lifespan ────────────────────────────────────────────
 
@@ -101,6 +121,16 @@ async def lifespan(app: FastAPI):
         logger.warning("=" * 60)
     else:
         logger.info("Authentication enabled. API key configured.")
+
+    obs_config = load_observability_config(os.environ)
+    app.state.observability_config = obs_config
+    logger.info(
+        "Observability config loaded (enabled=%s, emf_enabled=%s, sample_rate=%.2f, env=%s)",
+        obs_config.enabled,
+        obs_config.emf_enabled,
+        obs_config.sample_rate,
+        obs_config.environment,
+    )
 
     aws_region = os.getenv("AWS_REGION", "us-east-1")
     bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "")
@@ -184,6 +214,19 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+@app.middleware("http")
+async def observability_request_context_middleware(request: Request, call_next):
+    """Attach request-scoped observability context for every HTTP request."""
+    request_id = _resolve_request_id(request)
+    set_request_context(request_id=request_id)
+    try:
+        response = await call_next(request)
+        response.headers[_REQUEST_ID_HEADER] = request_id
+        return response
+    finally:
+        clear_request_context()
+
 # ── CORS ──────────────────────────────────────────────────────────
 
 _cors_origins = [
@@ -200,7 +243,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    allow_headers=["Content-Type", "X-API-Key", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
     max_age=600,
 )
 
@@ -309,45 +352,101 @@ async def query_endpoint(
     _: None = Depends(require_api_key),
 ) -> QueryResponse | JSONResponse:
     """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
+    obs_config = getattr(
+        request.app.state,
+        "observability_config",
+        load_observability_config(os.environ),
+    )
+    request_timer = stage_timer_start()
+
+    emit_event(
+        "orchestrator.query.request.started",
+        fields={"endpoint": "/api/query", "status": "started"},
+        config=obs_config,
+    )
+
+    def _emit_query_completion(
+        status: str,
+        status_code: int,
+        error_class: str | None = None,
+    ) -> None:
+        elapsed_ms = stage_timer_elapsed_ms(request_timer)
+        event_fields = {
+            "endpoint": "/api/query",
+            "status": status,
+            "status_code": status_code,
+            "duration_ms": round(elapsed_ms, 3),
+        }
+        metric_dimensions = {
+            "endpoint": "/api/query",
+            "status": status,
+        }
+        if error_class:
+            event_fields["error_class"] = error_class
+            metric_dimensions["error_class"] = error_class
+
+        emit_event(
+            "orchestrator.query.request.completed",
+            fields=event_fields,
+            level="error" if status == "error" else "info",
+            config=obs_config,
+        )
+        emit_metric(
+            "orchestrator.query.duration_ms",
+            elapsed_ms,
+            unit="Milliseconds",
+            dimensions=metric_dimensions,
+            fields={"status_code": status_code},
+            config=obs_config,
+        )
+
     router = request.app.state.query_router
     if router is None:
+        _emit_query_completion("error", 503, error_class="ServiceUnavailable")
         raise HTTPException(status_code=503, detail="Query service is not configured")
 
     conv_id = body.conversation_id or conversation_manager.create_conversation()
+    set_conversation_id(conv_id)
 
     try:
         history = conversation_manager.get_history(conv_id)
     except ValueError:
+        _emit_query_completion("error", 404, error_class="ConversationNotFound")
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     try:
         result = await router.process(body.query, history)
     except BedrockServiceError:
         logger.error("Bedrock upstream error for conversation %s", conv_id)
+        _emit_query_completion("error", 502, error_class="BedrockServiceError")
         return JSONResponse(
             status_code=502,
             content={"error": "Upstream AI service error", "conversation_id": conv_id},
         )
     except RAGServiceError as exc:
         logger.error("RAG service error for conversation %s: %s", conv_id, exc)
+        _emit_query_completion("error", 502, error_class="RAGServiceError")
         return JSONResponse(
             status_code=502,
             content={"error": "Knowledge base retrieval error", "conversation_id": conv_id},
         )
     except MCPServiceError as exc:
         logger.error("MCP service error for conversation %s: %s", conv_id, exc)
+        _emit_query_completion("error", 502, error_class="MCPServiceError")
         return JSONResponse(
             status_code=502,
             content={"error": "Patient data service error", "conversation_id": conv_id},
         )
     except QueryRouterError as exc:
         logger.error("Query router error for conversation %s: %s", conv_id, exc)
+        _emit_query_completion("error", 502, error_class="QueryRouterError")
         return JSONResponse(
             status_code=502,
             content={"error": "Query routing failed", "conversation_id": conv_id},
         )
     except Exception as exc:
         logger.exception("Unexpected error during query for conversation %s", conv_id)
+        _emit_query_completion("error", 500, error_class=type(exc).__name__)
         return JSONResponse(
             status_code=500,
             content={"error": "Internal server error", "conversation_id": conv_id},
@@ -364,6 +463,8 @@ async def query_endpoint(
         result.response,
         sources=[s.model_dump() for s in result.sources],
     )
+
+    _emit_query_completion("success", 200)
 
     return result
 

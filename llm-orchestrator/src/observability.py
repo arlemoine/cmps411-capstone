@@ -42,13 +42,16 @@ _RESERVED_METRIC_KEYS = frozenset({
 
 @dataclass(frozen=True)
 class ObservabilityConfig:
-    """Runtime configuration for observability emitters."""
+    """Runtime configuration for observability emitters.
+    
+    Metrics namespace is hardcoded to 'HealthcareAI/Orchestrator' and should not be varied per environment.
+    Sample rate is derived from the environment name, not configurable via env vars.
+    """
 
     enabled: bool = False
     emf_enabled: bool = False
     sample_rate: float = 1.0
     environment: str = DEFAULT_ENVIRONMENT
-    metrics_namespace: str = DEFAULT_METRICS_NAMESPACE
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -64,37 +67,36 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
     return default
 
 
-def _parse_sample_rate(value: str | None, default: float = 1.0) -> float:
-    if value is None:
-        return default
-
-    try:
-        parsed = float(value)
-    except ValueError:
-        return default
-
-    if not math.isfinite(parsed):
-        return default
-
-    if parsed < 0.0:
-        return 0.0
-    if parsed > 1.0:
-        return 1.0
-    return parsed
+def _derive_sample_rate(environment: str) -> float:
+    """Derive sample rate from environment.
+    
+    For now, all environments use 1.0 (100% sampling).
+    This can be tuned later (e.g., production: 0.1 at high traffic)
+    without requiring env var changes.
+    """
+    return 1.0
 
 
 def load_observability_config(env: Mapping[str, str] | None = None) -> ObservabilityConfig:
-    """Build ObservabilityConfig from environment variables."""
+    """Build ObservabilityConfig from environment variables.
+    
+    Required env vars:
+      - OBSERVABILITY_ENABLED: 'true' or 'false' (enables/disables all telemetry)
+      - OBSERVABILITY_EMF_ENABLED: 'true' or 'false' (enables CloudWatch EMF metrics)
+      - OBSERVABILITY_ENV: environment name (e.g., 'development', 'production')
+    
+    Not configurable (hardcoded):
+      - Metrics namespace: 'HealthcareAI/Orchestrator'
+      - Sample rate: Derived from environment name (currently 1.0 for all)
+    """
     source = env if env is not None else os.environ
+    environment = source.get("OBSERVABILITY_ENV", DEFAULT_ENVIRONMENT)
 
     return ObservabilityConfig(
         enabled=_parse_bool(source.get("OBSERVABILITY_ENABLED"), default=False),
         emf_enabled=_parse_bool(source.get("OBSERVABILITY_EMF_ENABLED"), default=False),
-        sample_rate=_parse_sample_rate(source.get("OBSERVABILITY_SAMPLE_RATE"), default=1.0),
-        environment=source.get("OBSERVABILITY_ENV", DEFAULT_ENVIRONMENT),
-        metrics_namespace=source.get(
-            "OBSERVABILITY_METRICS_NAMESPACE", DEFAULT_METRICS_NAMESPACE
-        ),
+        sample_rate=_derive_sample_rate(environment),
+        environment=environment,
     )
 
 
@@ -238,7 +240,7 @@ def emit_metric(
             "Timestamp": int(time.time() * 1000),
             "CloudWatchMetrics": [
                 {
-                    "Namespace": namespace or cfg.metrics_namespace,
+                    "Namespace": namespace or DEFAULT_METRICS_NAMESPACE,
                     "Dimensions": [dim_keys] if dim_keys else [[]],
                     "Metrics": [{"Name": metric_name, "Unit": unit}],
                 }
