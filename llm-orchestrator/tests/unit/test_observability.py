@@ -49,11 +49,10 @@ class TestObservabilityConfig:
         assert cfg.sample_rate == 1.0  # Derived from environment, not env var
         assert cfg.environment == "production"
 
-    def test_load_observability_config_legacy_fallback(self):
+    def test_load_observability_config_parses_off_target(self):
         cfg = obs.load_observability_config(
             env={
-                "OBSERVABILITY_ENABLED": "false",
-                "OBSERVABILITY_EMF_ENABLED": "true",
+                "OBS_LOG_TARGET": "off",
             }
         )
 

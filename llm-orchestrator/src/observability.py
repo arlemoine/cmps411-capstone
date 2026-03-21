@@ -70,19 +70,6 @@ class ObservabilityConfig:
         return self.log_target != ObsLogTarget.OFF
 
 
-def _parse_bool(value: str | None, default: bool = False) -> bool:
-    if value is None:
-        return default
-
-    normalized = value.strip().lower()
-    if normalized in {"1", "true", "yes", "y", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "n", "off"}:
-        return False
-
-    return default
-
-
 def _parse_log_target(value: str | None) -> ObsLogTarget | None:
     if value is None:
         return None
@@ -92,16 +79,6 @@ def _parse_log_target(value: str | None) -> ObsLogTarget | None:
         if target.value == normalized:
             return target
     return None
-
-
-def _derive_legacy_log_target(source: Mapping[str, str]) -> ObsLogTarget | None:
-    legacy_enabled = source.get("OBSERVABILITY_ENABLED")
-    legacy_emf_enabled = source.get("OBSERVABILITY_EMF_ENABLED")
-
-    if legacy_enabled is None and legacy_emf_enabled is None:
-        return None
-
-    return ObsLogTarget.LOCAL if _parse_bool(legacy_enabled, default=False) else ObsLogTarget.OFF
 
 
 def _derive_sample_rate(environment: str) -> float:
@@ -117,14 +94,10 @@ def _derive_sample_rate(environment: str) -> float:
 def load_observability_config(env: Mapping[str, str] | None = None) -> ObservabilityConfig:
     """Build ObservabilityConfig from environment variables.
 
-        Preferred env var:
-            - OBS_LOG_TARGET: one of 'off', 'local', 'cloudwatch', 'local+cloudwatch'
+    Preferred env var:
+      - OBS_LOG_TARGET: one of 'off', 'local', 'cloudwatch', 'local+cloudwatch'
 
-        Transitional fallback (legacy):
-            - OBSERVABILITY_ENABLED and OBSERVABILITY_EMF_ENABLED are still accepted if OBS_LOG_TARGET is unset.
-                Legacy semantics map to: enabled=true -> 'local', enabled=false -> 'off'.
-
-        Optional env var:
+    Optional env var:
       - OBSERVABILITY_ENV: environment name (e.g., 'development', 'production')
 
     Not configurable (hardcoded):
@@ -143,9 +116,7 @@ def load_observability_config(env: Mapping[str, str] | None = None) -> Observabi
                 raw_target,
                 _DEFAULT_LOG_TARGET.value,
             )
-            log_target = _DEFAULT_LOG_TARGET
-        else:
-            log_target = _derive_legacy_log_target(source) or _DEFAULT_LOG_TARGET
+        log_target = _DEFAULT_LOG_TARGET
 
     return ObservabilityConfig(
         log_target=log_target,
