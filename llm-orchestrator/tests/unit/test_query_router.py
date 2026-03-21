@@ -8,6 +8,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 
 from models import ConverseResult, QueryResponse, Source, ToolRequest
+import services.query_router as query_router_module
 from services.mcp_service import MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
 
@@ -75,6 +76,7 @@ def tool_use(name: str, tool_input: dict, tool_use_id: str = "toolu_01") -> Conv
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestQueryRouterProcess:
 
     async def test_process_returns_query_response_on_end_turn_no_tools(self):
@@ -219,6 +221,7 @@ class TestQueryRouterProcess:
         assert result.sources[2].type == "mcp"
 
 
+@pytest.mark.asyncio
 class TestQueryRouterEdgeCases:
     """Edge case tests covering list wrapping, empty results, dispatch failures, and error context."""
 
@@ -317,3 +320,217 @@ class TestQueryRouterEdgeCases:
 
         with pytest.raises(QueryRouterError, match=r"MCP.*RAG"):
             await router.process("Loop forever?", [])
+
+    async def test_dispatch_missing_query_emits_invalid_tool_input_event(self, monkeypatch):
+        event_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+
+        router = QueryRouter(bedrock=make_mock_bedrock([]), rag=make_mock_rag(), mcp=make_mock_mcp())
+        tr = ToolRequest(tool_use_id="toolu_missing", name="search_clinical_documents", input={})
+
+        result = await router._dispatch(tr)
+
+        assert "Error: 'query' parameter is required" in result["text"]
+        invalid_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.dispatch.invalid_tool_input"
+        ]
+        assert len(invalid_calls) == 1
+        fields = invalid_calls[0].kwargs["fields"]
+        assert fields["stage"] == "query_router.dispatch"
+        assert fields["status"] == "invalid_input"
+        assert fields["tool_name"] == "search_clinical_documents"
+        assert fields["tool_use_id"] == "toolu_missing"
+
+    async def test_dispatch_empty_query_emits_invalid_tool_input_event(self, monkeypatch):
+        event_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+
+        router = QueryRouter(bedrock=make_mock_bedrock([]), rag=make_mock_rag(), mcp=make_mock_mcp())
+        tr = ToolRequest(tool_use_id="toolu_empty", name="search_clinical_documents", input={"query": ""})
+
+        result = await router._dispatch(tr)
+
+        assert "Error: 'query' parameter is required" in result["text"]
+        invalid_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.dispatch.invalid_tool_input"
+        ]
+        assert len(invalid_calls) == 1
+
+
+@pytest.mark.asyncio
+class TestQueryRouterTelemetry:
+
+    async def test_emits_router_summary_telemetry_on_success(self, monkeypatch):
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "emit_metric", metric_spy)
+
+        bedrock = make_mock_bedrock([end_turn("The answer is 42.")])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        await router.process("What is the answer?", [])
+
+        completed_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.completed"
+        ]
+        assert len(completed_calls) == 1
+
+        fields = completed_calls[0].kwargs["fields"]
+        assert fields["stage"] == "query_router.process"
+        assert fields["status"] == "success"
+        assert fields["iteration_count"] == 1
+        assert fields["tool_dispatch_count_total"] == 0
+        assert fields["rag_call_count"] == 0
+        assert fields["mcp_call_count"] == 0
+        assert fields["stop_reason"] == "end_turn"
+
+        metric_calls = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.duration_ms"
+        ]
+        assert len(metric_calls) == 1
+        assert metric_calls[0].kwargs["dimensions"]["status"] == "success"
+
+    async def test_emits_dispatch_slow_event_when_threshold_exceeded(self, monkeypatch):
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(query_router_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(query_router_module, "stage_timer_elapsed_ms", lambda _: 2500.0)
+
+        bedrock = make_mock_bedrock([
+            tool_use("get_patients_by_age", {"min_age": 60}),
+            end_turn("Done."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        await router.process("Find patients", [])
+
+        slow_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.iteration.dispatch.slow"
+        ]
+        assert len(slow_calls) == 1
+        slow_call = slow_calls[0]
+        assert slow_call.kwargs["level"] == "warning"
+        fields = slow_call.kwargs["fields"]
+        assert fields["stage"] == "query_router.dispatch"
+        assert fields["status"] == "slow"
+        assert fields["tool_count"] == 1
+
+    async def test_emits_dispatch_error_and_error_summary(self, monkeypatch):
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "emit_metric", metric_spy)
+
+        mcp = MagicMock()
+        mcp.tool_definitions = [
+            {"toolSpec": {"name": "get_patients_by_age", "description": "...", "inputSchema": {"json": {}}}}
+        ]
+        mcp.call_tool = AsyncMock(side_effect=MCPServiceError("MCP server down"))
+        bedrock = make_mock_bedrock([tool_use("get_patients_by_age", {"min_age": 60})])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=mcp)
+
+        with pytest.raises(MCPServiceError, match="MCP server down"):
+            await router.process("Find patients", [])
+
+        dispatch_error_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.iteration.dispatch.error"
+        ]
+        assert len(dispatch_error_calls) == 1
+        dispatch_fields = dispatch_error_calls[0].kwargs["fields"]
+        assert dispatch_fields["stage"] == "query_router.dispatch"
+        assert dispatch_fields["status"] == "error"
+        assert dispatch_fields["error_class"] == "MCPServiceError"
+
+        completed_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.completed"
+        ]
+        assert len(completed_calls) == 1
+        completed_fields = completed_calls[0].kwargs["fields"]
+        assert completed_fields["status"] == "error"
+        assert completed_fields["error_stage"] == "query_router.dispatch"
+        assert completed_fields["error_class"] == "MCPServiceError"
+
+    async def test_does_not_emit_slow_event_when_dispatch_errors(self, monkeypatch):
+        event_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(query_router_module, "stage_timer_elapsed_ms", lambda _: 2500.0)
+
+        mcp = MagicMock()
+        mcp.tool_definitions = [
+            {"toolSpec": {"name": "get_patients_by_age", "description": "...", "inputSchema": {"json": {}}}}
+        ]
+        mcp.call_tool = AsyncMock(side_effect=MCPServiceError("MCP server down"))
+
+        bedrock = make_mock_bedrock([tool_use("get_patients_by_age", {"min_age": 60})])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=mcp)
+
+        with pytest.raises(MCPServiceError, match="MCP server down"):
+            await router.process("Find patients", [])
+
+        slow_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.iteration.dispatch.slow"
+        ]
+        assert len(slow_calls) == 0
+
+        error_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.iteration.dispatch.error"
+        ]
+        assert len(error_calls) == 1
+
+    async def test_iteration_logs_use_info_level(self, monkeypatch):
+        info_spy = MagicMock()
+        warning_spy = MagicMock()
+        monkeypatch.setattr(query_router_module.logger, "info", info_spy)
+        monkeypatch.setattr(query_router_module.logger, "warning", warning_spy)
+
+        bedrock = make_mock_bedrock([
+            tool_use("get_patients_by_age", {"min_age": 60}),
+            end_turn("Done."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        await router.process("Find patients", [])
+
+        assert info_spy.called
+        first_info_message = info_spy.call_args_list[0].args[0]
+        assert "Claude requested" in first_info_message
+        warning_spy.assert_not_called()
+
+    async def test_emits_error_summary_on_max_iterations(self, monkeypatch):
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "emit_metric", metric_spy)
+
+        always_tool_use = [
+            tool_use("get_patients_by_age", {}, f"toolu_{i:02d}")
+            for i in range(QueryRouter.MAX_ITERATIONS)
+        ]
+        bedrock = make_mock_bedrock(always_tool_use)
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        with pytest.raises(QueryRouterError):
+            await router.process("Loop forever?", [])
+
+        completed_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.completed"
+        ]
+        assert len(completed_calls) == 1
+        fields = completed_calls[0].kwargs["fields"]
+        assert fields["status"] == "error"
+        assert fields["error_stage"] == "query_router.max_iterations"
+        assert fields["iteration_count"] == QueryRouter.MAX_ITERATIONS

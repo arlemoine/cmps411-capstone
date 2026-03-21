@@ -61,6 +61,7 @@ class TestRAGServiceInit:
 # ── Tests: retrieve() ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestRAGServiceRetrieve:
 
     async def test_retrieve_returns_chunk_list(self):
