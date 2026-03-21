@@ -12,20 +12,13 @@ Use it as the source of truth across sessions.
 3. Keep scope limited to llm-orchestrator unless explicitly expanded.
 4. For cross-cutting work, list infra asks under "Infra Handoff" instead of editing infra files from this plan.
 
-## Active Plan (March 20, 2026)
+## Active Plan (March 21, 2026)
 
 ### Current Focus
 
 - Adopt local-first observability for rapid iteration.
 - Keep telemetry scope focused on `POST /api/query` latency and error causality.
-- PR3 is the active implementation target; PR4-PR6 continue as scoped follow-ons.
-
-### PR3: API Query Workflow Telemetry
-
-- Instrument `QueryRouter` iteration lifecycle and tool dispatch for `POST /api/query`.
-- Emit stage timings for latency/error RCA: iteration count, dispatch duration, and loop outcome.
-- Keep event volume low via summary events plus slow/error detail events.
-- Preserve routing behavior.
+- PR4 is the active implementation target; PR5-PR6 continue as scoped follow-ons.
 
 ### PR4: External Boundary Telemetry
 
@@ -71,6 +64,13 @@ Use it as the source of truth across sessions.
   - Added conversation correlation by setting `conversation_id` in request context once resolved.
   - Preserved response contracts and status mappings while adding telemetry for success/failure paths.
   - Added integration coverage in `llm-orchestrator/tests/integration/test_query_observability.py`.
+
+- PR3: API Query Workflow Telemetry (Merged PR #26)
+  - Instrumented `QueryRouter` lifecycle summary telemetry for success/error outcomes.
+  - Added dispatch-stage slow and error detail events with stage attribution.
+  - Wired startup `ObservabilityConfig` into `QueryRouter` construction.
+  - Added router telemetry unit coverage and startup wiring integration coverage.
+  - Hardened async tests with class-level markers for strict-mode compatibility.
 
 ## Infra Handoff
 
