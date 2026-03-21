@@ -212,8 +212,8 @@ class QueryRouter:
 
                 tool_names = [tr.name for tr in result.tool_requests]
                 tool_dispatch_count_total += len(result.tool_requests)
-                logger.warning(
-                    "Iteration %d/%d: Claude requested %d tool(s) %s, no final response yet",
+                logger.info(
+                    "Iteration %d/%d: Claude requested %d tool(s) %s, continuing loop",
                     iteration + 1,
                     self.MAX_ITERATIONS,
                     len(result.tool_requests),
@@ -229,21 +229,6 @@ class QueryRouter:
                     return_exceptions=True,
                 )
                 dispatch_duration_ms = stage_timer_elapsed_ms(dispatch_start)
-
-                if dispatch_duration_ms >= self.SLOW_DISPATCH_THRESHOLD_MS:
-                    emit_event(
-                        "orchestrator.query.router.iteration.dispatch.slow",
-                        fields={
-                            "stage": "query_router.dispatch",
-                            "status": "slow",
-                            "iteration": iteration + 1,
-                            "dispatch_duration_ms": round(dispatch_duration_ms, 3),
-                            "tool_count": len(result.tool_requests),
-                            "tool_names": tool_names,
-                        },
-                        level="warning",
-                        config=self._obs_config,
-                    )
 
                 # If any dispatch raised, emit detail and re-raise the first exception
                 for r in dispatch_results:
@@ -264,6 +249,21 @@ class QueryRouter:
                         )
                         logger.error("Tool dispatch failed during gather: %s", r)
                         raise r
+
+                if dispatch_duration_ms >= self.SLOW_DISPATCH_THRESHOLD_MS:
+                    emit_event(
+                        "orchestrator.query.router.iteration.dispatch.slow",
+                        fields={
+                            "stage": "query_router.dispatch",
+                            "status": "slow",
+                            "iteration": iteration + 1,
+                            "dispatch_duration_ms": round(dispatch_duration_ms, 3),
+                            "tool_count": len(result.tool_requests),
+                            "tool_names": tool_names,
+                        },
+                        level="warning",
+                        config=self._obs_config,
+                    )
 
                 # Collect source data from dispatch_results in guaranteed order
                 for r in dispatch_results:
@@ -321,6 +321,22 @@ class QueryRouter:
         if tr.name == "search_clinical_documents":
             query_text = tr.input.get("query")
             if not query_text:
+                logger.warning(
+                    "search_clinical_documents called without query (tool_use_id=%s)",
+                    tr.tool_use_id,
+                )
+                emit_event(
+                    "orchestrator.query.router.dispatch.invalid_tool_input",
+                    fields={
+                        "stage": "query_router.dispatch",
+                        "status": "invalid_input",
+                        "tool_name": tr.name,
+                        "tool_use_id": tr.tool_use_id,
+                        "error_class": "MissingQueryInput",
+                    },
+                    level="warning",
+                    config=self._obs_config,
+                )
                 return {
                     "tool_use_id": tr.tool_use_id,
                     "text": "Error: 'query' parameter is required for search_clinical_documents",

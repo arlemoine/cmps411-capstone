@@ -93,6 +93,7 @@ class TestMCPServiceToolDefinitions:
 # ── Tests: call_tool() — URL construction ─────────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestMCPServiceCallToolURLs:
 
     async def test_query_param_tool_sends_params_in_query_string(self):
@@ -148,6 +149,7 @@ class TestMCPServiceCallToolURLs:
 # ── Tests: call_tool() — responses and errors ──────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestMCPServiceCallToolErrors:
 
     async def test_call_tool_returns_json_on_success(self):
@@ -198,6 +200,7 @@ class TestMCPServiceCallToolErrors:
 # ── Tests: close() ────────────────────────────────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestMCPServiceClose:
 
     async def test_close_closes_the_http_client(self):
@@ -221,6 +224,7 @@ class TestMCPServiceClose:
 # ── Tests: call_tool() — input validation ─────────────────────────────────────
 
 
+@pytest.mark.asyncio
 class TestMCPServiceCallToolValidation:
 
     async def test_missing_path_param_raises_mcp_service_error(self):

@@ -49,6 +49,7 @@ def make_mock_converse_tool_use(tool_requests: list[dict]) -> MagicMock:
     return mock_client
 
 
+@pytest.mark.asyncio
 class TestBedrockServiceConverse:
 
     async def test_converse_end_turn_returns_converse_result_with_text(self):
@@ -168,6 +169,8 @@ class TestBedrockServiceConverse:
 
         assert result.raw_message == {"role": "assistant", "content": raw_content}
 
+class TestBedrockServiceClientConfig:
+
     def test_default_client_uses_timeout_config(self):
         """BedrockService creates its boto3 client with connect and read timeouts."""
         with patch("services.bedrock_service.boto3.client") as mock_boto:
@@ -195,6 +198,7 @@ _END_TURN_RESPONSE = {
 }
 
 
+@pytest.mark.asyncio
 class TestBedrockServiceThrottleRetry:
 
     @patch("services.bedrock_service.asyncio.sleep", new_callable=AsyncMock)

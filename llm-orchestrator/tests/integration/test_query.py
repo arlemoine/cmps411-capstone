@@ -169,6 +169,7 @@ class TestQueryEndpointValidation:
         assert response.status_code == 401
 
 
+@pytest.mark.asyncio
 class TestGlobalExceptionHandler:
     """Tests for the app-level catch-all exception handler."""
 
@@ -214,8 +215,9 @@ class TestStartupWiring:
         monkeypatch.setenv("OBSERVABILITY_ENV", "test")
         monkeypatch.setenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
         monkeypatch.setenv("BEDROCK_KB_ID", "kb_test_123")
-        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAREALTEST123456")
-        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "real_secret_for_tests")
+        # Use obvious non-secret test values that avoid common scanner signatures.
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key-id")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-access-key")
 
         import main
 
