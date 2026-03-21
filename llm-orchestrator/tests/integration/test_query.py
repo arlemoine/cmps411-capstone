@@ -7,6 +7,7 @@ QueryRouter so tests never hit real AWS or MCP server endpoints.
 import re
 import pytest
 from unittest.mock import AsyncMock, MagicMock
+from fastapi.testclient import TestClient
 
 from models import QueryResponse, Source
 from services.bedrock_service import BedrockServiceError
@@ -203,3 +204,42 @@ class TestGlobalExceptionHandler:
 
         # Restore DEV_MODE for other tests
         os.environ["DEV_MODE"] = "true"
+
+
+class TestStartupWiring:
+
+    def test_lifespan_passes_observability_config_to_query_router(self, monkeypatch):
+        monkeypatch.setenv("DEV_MODE", "true")
+        monkeypatch.setenv("OBS_LOG_TARGET", "local+cloudwatch")
+        monkeypatch.setenv("OBSERVABILITY_ENV", "test")
+        monkeypatch.setenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
+        monkeypatch.setenv("BEDROCK_KB_ID", "kb_test_123")
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAREALTEST123456")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "real_secret_for_tests")
+
+        import main
+
+        captured: dict[str, object] = {}
+        fake_bedrock = MagicMock(name="bedrock")
+        fake_rag = MagicMock(name="rag")
+        fake_mcp = MagicMock(name="mcp")
+        fake_mcp.close = AsyncMock()
+
+        class FakeQueryRouter:
+            def __init__(self, bedrock, rag, mcp, obs_config):
+                captured["bedrock"] = bedrock
+                captured["rag"] = rag
+                captured["mcp"] = mcp
+                captured["obs_config"] = obs_config
+
+        monkeypatch.setattr(main, "BedrockService", lambda region, model_id: fake_bedrock)
+        monkeypatch.setattr(main, "RAGService", lambda region, kb_id: fake_rag)
+        monkeypatch.setattr(main, "MCPService", lambda base_url: fake_mcp)
+        monkeypatch.setattr(main, "QueryRouter", FakeQueryRouter)
+
+        with TestClient(main.app):
+            assert captured["bedrock"] is fake_bedrock
+            assert captured["rag"] is fake_rag
+            assert captured["mcp"] is fake_mcp
+            assert captured["obs_config"] is main.app.state.observability_config
+            assert main.app.state.observability_config.log_target.value == "local+cloudwatch"

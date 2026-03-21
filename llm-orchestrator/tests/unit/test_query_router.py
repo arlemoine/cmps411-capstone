@@ -355,6 +355,34 @@ class TestQueryRouterTelemetry:
         assert len(metric_calls) == 1
         assert metric_calls[0].kwargs["dimensions"]["status"] == "success"
 
+    async def test_emits_dispatch_slow_event_when_threshold_exceeded(self, monkeypatch):
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+        monkeypatch.setattr(query_router_module, "emit_event", event_spy)
+        monkeypatch.setattr(query_router_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(query_router_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(query_router_module, "stage_timer_elapsed_ms", lambda _: 2500.0)
+
+        bedrock = make_mock_bedrock([
+            tool_use("get_patients_by_age", {"min_age": 60}),
+            end_turn("Done."),
+        ])
+        router = QueryRouter(bedrock=bedrock, rag=make_mock_rag(), mcp=make_mock_mcp())
+
+        await router.process("Find patients", [])
+
+        slow_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.query.router.iteration.dispatch.slow"
+        ]
+        assert len(slow_calls) == 1
+        slow_call = slow_calls[0]
+        assert slow_call.kwargs["level"] == "warning"
+        fields = slow_call.kwargs["fields"]
+        assert fields["stage"] == "query_router.dispatch"
+        assert fields["status"] == "slow"
+        assert fields["tool_count"] == 1
+
     async def test_emits_dispatch_error_and_error_summary(self, monkeypatch):
         event_spy = MagicMock()
         metric_spy = MagicMock()
