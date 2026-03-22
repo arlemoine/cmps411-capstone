@@ -53,6 +53,15 @@ VERSION = "0.1.0"
 _CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
 _REQUEST_ID_HEADER = "X-Request-ID"
 _TRACE_ID_HEADER = "X-Trace-ID"
+_UNHANDLED_EXCEPTION_DIMENSION = "UnhandledException"
+_KNOWN_QUERY_ERROR_CLASSES = frozenset({
+    "BedrockServiceError",
+    "RAGServiceError",
+    "MCPServiceError",
+    "QueryRouterError",
+    "ServiceUnavailable",
+    "ConversationNotFound",
+})
 
 # ── Logging ───────────────────────────────────────────────────────
 
@@ -397,7 +406,13 @@ async def query_endpoint(
         }
         if error_class:
             event_fields["error_class"] = error_class
-            metric_dimensions["error_class"] = error_class
+            # Keep metric dimensions bounded: unknown exception classes are
+            # grouped under a sentinel value instead of creating new time series.
+            metric_dimensions["error_class"] = (
+                error_class
+                if error_class in _KNOWN_QUERY_ERROR_CLASSES
+                else _UNHANDLED_EXCEPTION_DIMENSION
+            )
 
         emit_event(
             "orchestrator.query.request.completed",

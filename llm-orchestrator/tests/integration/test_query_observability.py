@@ -87,6 +87,8 @@ def _assert_query_error_telemetry(
     request_id: str,
     conversation_id: str,
     error_class: str,
+    status_code: int = 502,
+    metric_error_class: str | None = None,
 ) -> None:
     completed = next(
         p for p in payloads if p.get("event") == "orchestrator.query.request.completed"
@@ -99,7 +101,7 @@ def _assert_query_error_telemetry(
     assert completed["conversation_id"] == conversation_id
     assert completed["stage"] == "query.request"
     assert completed["status"] == "error"
-    assert completed["status_code"] == 502
+    assert completed["status_code"] == status_code
     assert completed["duration_ms"] >= 0
     assert completed["error_class"] == error_class
 
@@ -107,7 +109,7 @@ def _assert_query_error_telemetry(
     assert metric["conversation_id"] == conversation_id
     assert metric["stage"] == "query.request"
     assert metric["status"] == "error"
-    assert metric["error_class"] == error_class
+    assert metric["error_class"] == (metric_error_class or error_class)
 
 
 class TestQueryObservability:
@@ -229,6 +231,32 @@ class TestQueryObservability:
             request_id=request_id,
             conversation_id=conversation_id,
             error_class=expected_error_class,
+        )
+
+        logger.handlers.clear()
+
+    def test_query_unexpected_error_buckets_metric_error_class(self, enabled_query_client, mock_router):
+        logger, stream = _capture_observability_logger()
+        request_id = "req-pr5-error-runtimeerror"
+        mock_router.process = AsyncMock(side_effect=RuntimeError("boom"))
+
+        response = enabled_query_client.post(
+            "/api/query",
+            json={"query": "What is diabetes?"},
+            headers={"X-Request-ID": request_id},
+        )
+
+        assert response.status_code == 500
+        conversation_id = response.json()["conversation_id"]
+
+        payloads = _parse_payloads(stream)
+        _assert_query_error_telemetry(
+            payloads,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            error_class="RuntimeError",
+            status_code=500,
+            metric_error_class="UnhandledException",
         )
 
         logger.handlers.clear()
