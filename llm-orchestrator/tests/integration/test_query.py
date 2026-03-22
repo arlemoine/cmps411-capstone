@@ -207,7 +207,7 @@ class TestStartupWiring:
 
     def test_lifespan_passes_observability_config_to_query_router(self, monkeypatch):
         monkeypatch.setenv("DEV_MODE", "true")
-        monkeypatch.setenv("OBS_LOG_TARGET", "local+cloudwatch")
+        monkeypatch.setenv("OBS_LOG_TARGET", "container+cloudwatch")
         monkeypatch.setenv("OBSERVABILITY_ENV", "test")
         monkeypatch.setenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
         monkeypatch.setenv("BEDROCK_KB_ID", "kb_test_123")
@@ -252,4 +252,4 @@ class TestStartupWiring:
             assert captured["rag"] is fake_rag
             assert captured["mcp"] is fake_mcp
             assert captured["obs_config"] is main.app.state.observability_config
-            assert main.app.state.observability_config.log_target.value == "local+cloudwatch"
+            assert main.app.state.observability_config.log_target.value == "container+cloudwatch"

@@ -23,16 +23,16 @@ For general project setup (Docker, containers, environment), see `docs/setup.md`
 
 The orchestrator's environment variables are defined in `infra/docker/.env` (template: `.env.example`). Key variables this component reads:
 
-| Variable           | Purpose                                | Notes                                                                       |
-| ------------------ | -------------------------------------- | --------------------------------------------------------------------------- |
-| `API_KEY`          | Auth token for API access              | Any string in local dev                                                     |
-| `DEV_MODE`         | Set `true` to bypass auth entirely     | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE` |
-| `AWS_REGION`       | AWS region                             | Default: `us-east-1`                                                        |
-| `BEDROCK_MODEL_ID` | Claude model ID                        | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`)        |
-| `BEDROCK_KB_ID`    | Bedrock Knowledge Base ID              | Get from AWS or ask in discord                                              |
-| `MCP_SERVER_URL`   | MCP server endpoint                    | Set by docker-compose to `http://mcp-server:8000`                           |
-| `FRONTEND_URL`     | Optional extra CORS origin             | Added to the allow-list alongside localhost ports                           |
-| `OBS_LOG_TARGET`   | Routes structured observability writes | `off`, `local`, `cloudwatch`, `local+cloudwatch`; local-first by default    |
+| Variable           | Purpose                                                        | Notes                                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `API_KEY`          | Auth token for API access                                      | Any string in local dev                                                                                                                                                  |
+| `DEV_MODE`         | Set `true` to bypass auth entirely                             | Local dev only — container refuses to start without `API_KEY` or `DEV_MODE`                                                                                              |
+| `AWS_REGION`       | AWS region                                                     | Default: `us-east-1`                                                                                                                                                     |
+| `BEDROCK_MODEL_ID` | Claude model ID                                                | Cross-region prefix required (e.g. `us.anthropic.claude-sonnet-4-6`)                                                                                                     |
+| `BEDROCK_KB_ID`    | Bedrock Knowledge Base ID                                      | Get from AWS or ask in discord                                                                                                                                           |
+| `MCP_SERVER_URL`   | MCP server endpoint                                            | Set by docker-compose to `http://mcp-server:8000`                                                                                                                        |
+| `FRONTEND_URL`     | Optional extra CORS origin                                     | Added to the allow-list alongside localhost ports                                                                                                                        |
+| `OBS_LOG_TARGET`   | Routes observability logs and optional response debug payloads | `off`, `container`, `cloudwatch`, `container+cloudwatch`, `container+response`, `cloudwatch+response`, `container+cloudwatch+response`; defaults to `container+response` |
 
 Verify it's running: `curl http://localhost:8080/health`
 
@@ -131,14 +131,21 @@ Request-level observability in PR2 emits:
 - Event: `orchestrator.query.request.completed`
 - Metric: `orchestrator.query.duration_ms` (structured metric payload in logs)
 
-Observability routing is local-first and controlled by `OBS_LOG_TARGET`:
+Observability routing is controlled by `OBS_LOG_TARGET` (default: `container+response`):
 
 - `off`: disable structured observability emission
-- `local`: emit structured events/metrics to local stdout (`docker compose logs`)
+- `container`: emit structured events/metrics to container stdout (`docker compose logs`)
 - `cloudwatch`: emit to local stdout and mirror the same payloads to CloudWatch
-- `local+cloudwatch`: same as `cloudwatch` with explicit dual-target naming
+- `container+cloudwatch`: same as `cloudwatch` with explicit dual-target naming
+- `container+response`: emit to container stdout and include raw captured events in `debug_observability` response field
+- `cloudwatch+response`: emit to stdout + CloudWatch mirror and include `debug_observability`
+- `container+cloudwatch+response`: full mirror + response debug payload
 
 Correlation IDs come from `X-Request-ID` (preferred) or `X-Trace-ID`, with a generated fallback when headers are absent.
+
+For a practical team workflow to diagnose slow queries by `request_id`, use:
+
+- `docs/components/orchestrator_observability_runbook.md`
 
 ### Service Wiring
 
@@ -274,7 +281,10 @@ A: This is handled automatically. `BedrockService.converse()` retries `Throttlin
 A: Return a helpful message: "I couldn't find information about that. Please try rephrasing your question."
 
 **Q: Where do logs go?**
-A: `OBS_LOG_TARGET=local` writes to stdout (view with `docker compose logs llm-orchestrator`). `OBS_LOG_TARGET=cloudwatch` and `local+cloudwatch` keep local stdout and mirror the same structured payloads to AWS CloudWatch.
+A: `OBS_LOG_TARGET=container` writes to stdout (view with `docker compose logs llm-orchestrator`). `OBS_LOG_TARGET=cloudwatch` and `container+cloudwatch` keep container stdout and mirror the same structured payloads to AWS CloudWatch.
+
+**Q: How do we quickly diagnose why one query was slow?**
+A: Use the 5-minute `request_id` workflow in `docs/components/orchestrator_observability_runbook.md`. It walks through request-level completion, router summary, and service boundary durations (Bedrock/RAG/MCP) so a teammate can identify dominant latency source quickly.
 
 ---
 

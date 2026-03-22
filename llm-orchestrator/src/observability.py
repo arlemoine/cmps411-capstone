@@ -26,15 +26,22 @@ class ObsLogTarget(str, Enum):
     """Routing mode for observability log writes."""
 
     OFF = "off"
-    LOCAL = "local"
+    CONTAINER = "container"
     CLOUDWATCH = "cloudwatch"
-    LOCAL_AND_CLOUDWATCH = "local+cloudwatch"
+    CONTAINER_AND_CLOUDWATCH = "container+cloudwatch"
+    CONTAINER_AND_RESPONSE = "container+response"
+    CLOUDWATCH_AND_RESPONSE = "cloudwatch+response"
+    CONTAINER_CLOUDWATCH_AND_RESPONSE = "container+cloudwatch+response"
 
 
-_DEFAULT_LOG_TARGET = ObsLogTarget.LOCAL
+_DEFAULT_LOG_TARGET = ObsLogTarget.CONTAINER_AND_RESPONSE
 
 _request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 _conversation_id_var: ContextVar[str | None] = ContextVar("conversation_id", default=None)
+_event_capture_state_var: ContextVar[dict[str, Any] | None] = ContextVar(
+    "event_capture_state",
+    default=None,
+)
 
 _RESERVED_EVENT_KEYS = frozenset({
     "event",
@@ -75,6 +82,7 @@ def _parse_log_target(value: str | None) -> ObsLogTarget | None:
         return None
 
     normalized = value.strip().lower()
+
     for target in ObsLogTarget:
         if target.value == normalized:
             return target
@@ -95,7 +103,9 @@ def load_observability_config(env: Mapping[str, str] | None = None) -> Observabi
     """Build ObservabilityConfig from environment variables.
 
     Preferred env var:
-      - OBS_LOG_TARGET: one of 'off', 'local', 'cloudwatch', 'local+cloudwatch'
+            - OBS_LOG_TARGET: one of:
+            'off', 'container', 'cloudwatch', 'container+cloudwatch',
+            'container+response', 'cloudwatch+response', 'container+cloudwatch+response'
 
     Optional env var:
       - OBSERVABILITY_ENV: environment name (e.g., 'development', 'production')
@@ -161,6 +171,65 @@ def clear_request_context() -> None:
     _conversation_id_var.set(None)
 
 
+def start_event_capture(max_events: int = 200) -> None:
+    """Initialize per-request event capture state.
+
+    Captured events are the same payload objects emitted by emit_event.
+    """
+    if max_events <= 0:
+        raise ValueError("max_events must be greater than zero")
+
+    _event_capture_state_var.set({
+        "events": [],
+        "max_events": max_events,
+        "total_seen": 0,
+        "truncated": False,
+    })
+
+
+def get_captured_events() -> list[dict[str, Any]]:
+    """Return captured event payloads for the current request context."""
+    state = _event_capture_state_var.get()
+    if not state:
+        return []
+    return [dict(event) for event in state["events"]]
+
+
+def clear_event_capture() -> None:
+    """Clear captured per-request event payloads."""
+    _event_capture_state_var.set(None)
+
+
+def _capture_event_payload(payload: Mapping[str, Any]) -> None:
+    state = _event_capture_state_var.get()
+    if not state:
+        return
+
+    state["total_seen"] += 1
+    events: list[dict[str, Any]] = state["events"]
+    max_events: int = state["max_events"]
+
+    if len(events) < max_events:
+        events.append(dict(payload))
+        return
+
+    if state["truncated"]:
+        return
+
+    truncation_marker: dict[str, Any] = {
+        "event": "orchestrator.debug.events.truncated",
+        "timestamp": _utc_iso_timestamp(),
+        "environment": payload.get("environment", DEFAULT_ENVIRONMENT),
+        "stage": "debug.capture",
+        "status": "truncated",
+        "captured_event_limit": max_events,
+        "total_events_seen": state["total_seen"],
+    }
+    truncation_marker.update(get_request_context())
+    events.append(truncation_marker)
+    state["truncated"] = True
+
+
 def should_emit(sample_rate: float, random_value: float | None = None) -> bool:
     """Sampling gate for event and metric emission."""
     if sample_rate <= 0.0:
@@ -223,6 +292,7 @@ def emit_event(
             raise ValueError(f"fields contains reserved keys: {collision_keys}")
         payload.update(dict(fields))
 
+    _capture_event_payload(payload)
     _emit_json_log(payload, logger=logger, level=level)
 
 
@@ -293,10 +363,13 @@ __all__ = [
     "ObsLogTarget",
     "ObservabilityConfig",
     "clear_request_context",
+    "clear_event_capture",
     "emit_event",
     "emit_metric",
+    "get_captured_events",
     "get_request_context",
     "load_observability_config",
+    "start_event_capture",
     "set_conversation_id",
     "set_request_context",
     "should_emit",

@@ -32,12 +32,16 @@ from models import (
     QueryResponse,
 )
 from observability import (
+    ObsLogTarget,
+    clear_event_capture,
     clear_request_context,
     emit_event,
     emit_metric,
+    get_captured_events,
     load_observability_config,
     set_conversation_id,
     set_request_context,
+    start_event_capture,
     stage_timer_elapsed_ms,
     stage_timer_start,
 )
@@ -54,6 +58,7 @@ _CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
 _REQUEST_ID_HEADER = "X-Request-ID"
 _TRACE_ID_HEADER = "X-Trace-ID"
 _UNHANDLED_EXCEPTION_DIMENSION = "UnhandledException"
+_OBS_DEBUG_EVENT_CAPTURE_LIMIT = 200
 _KNOWN_QUERY_ERROR_CLASSES = frozenset({
     "BedrockServiceError",
     "RAGServiceError",
@@ -91,6 +96,25 @@ def _resolve_request_id(request: Request) -> str:
     if request_id:
         return request_id
     return f"req_{secrets.token_hex(12)}"
+
+
+def _debug_events_enabled(obs_config) -> bool:
+    """Enable response debug events when OBS_LOG_TARGET includes response mode."""
+    return obs_config.log_target in {
+        ObsLogTarget.CONTAINER_AND_RESPONSE,
+        ObsLogTarget.CLOUDWATCH_AND_RESPONSE,
+        ObsLogTarget.CONTAINER_CLOUDWATCH_AND_RESPONSE,
+    }
+
+
+def _attach_debug_observability(
+    content: dict,
+    *,
+    include_debug_events: bool,
+) -> dict:
+    if include_debug_events:
+        content["debug_observability"] = get_captured_events()
+    return content
 
 # ── Startup / Lifespan ────────────────────────────────────────────
 
@@ -237,12 +261,14 @@ async def observability_request_context_middleware(request: Request, call_next):
     """Attach request-scoped observability context for every HTTP request."""
     request_id = _resolve_request_id(request)
     set_request_context(request_id=request_id)
+    start_event_capture(max_events=_OBS_DEBUG_EVENT_CAPTURE_LIMIT)
     try:
         response = await call_next(request)
         response.headers[_REQUEST_ID_HEADER] = request_id
         return response
     finally:
         clear_request_context()
+        clear_event_capture()
 
 # ── CORS ──────────────────────────────────────────────────────────
 
@@ -352,6 +378,7 @@ async def health_check() -> HealthResponse:
 @app.post(
     "/api/query",
     response_model=QueryResponse,
+    response_model_exclude_none=True,
     tags=["Queries"],
     responses={
         400: {"model": ErrorResponse, "description": "Bad request"},
@@ -374,6 +401,7 @@ async def query_endpoint(
         "observability_config",
         load_observability_config(os.environ),
     )
+    include_debug_events = _debug_events_enabled(obs_config)
     request_timer = stage_timer_start()
 
     emit_event(
@@ -432,7 +460,13 @@ async def query_endpoint(
     router = request.app.state.query_router
     if router is None:
         _emit_query_completion("error", 503, error_class="ServiceUnavailable")
-        raise HTTPException(status_code=503, detail="Query service is not configured")
+        return JSONResponse(
+            status_code=503,
+            content=_attach_debug_observability(
+                {"error": "Query service is not configured"},
+                include_debug_events=include_debug_events,
+            ),
+        )
 
     conv_id = body.conversation_id or conversation_manager.create_conversation()
     set_conversation_id(conv_id)
@@ -441,7 +475,13 @@ async def query_endpoint(
         history = conversation_manager.get_history(conv_id)
     except ValueError:
         _emit_query_completion("error", 404, error_class="ConversationNotFound")
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        return JSONResponse(
+            status_code=404,
+            content=_attach_debug_observability(
+                {"error": "Conversation not found"},
+                include_debug_events=include_debug_events,
+            ),
+        )
 
     try:
         result = await router.process(body.query, history)
@@ -450,35 +490,50 @@ async def query_endpoint(
         _emit_query_completion("error", 502, error_class="BedrockServiceError")
         return JSONResponse(
             status_code=502,
-            content={"error": "Upstream AI service error", "conversation_id": conv_id},
+            content=_attach_debug_observability(
+                {"error": "Upstream AI service error", "conversation_id": conv_id},
+                include_debug_events=include_debug_events,
+            ),
         )
     except RAGServiceError as exc:
         logger.error("RAG service error for conversation %s: %s", conv_id, exc)
         _emit_query_completion("error", 502, error_class="RAGServiceError")
         return JSONResponse(
             status_code=502,
-            content={"error": "Knowledge base retrieval error", "conversation_id": conv_id},
+            content=_attach_debug_observability(
+                {"error": "Knowledge base retrieval error", "conversation_id": conv_id},
+                include_debug_events=include_debug_events,
+            ),
         )
     except MCPServiceError as exc:
         logger.error("MCP service error for conversation %s: %s", conv_id, exc)
         _emit_query_completion("error", 502, error_class="MCPServiceError")
         return JSONResponse(
             status_code=502,
-            content={"error": "Patient data service error", "conversation_id": conv_id},
+            content=_attach_debug_observability(
+                {"error": "Patient data service error", "conversation_id": conv_id},
+                include_debug_events=include_debug_events,
+            ),
         )
     except QueryRouterError as exc:
         logger.error("Query router error for conversation %s: %s", conv_id, exc)
         _emit_query_completion("error", 502, error_class="QueryRouterError")
         return JSONResponse(
             status_code=502,
-            content={"error": "Query routing failed", "conversation_id": conv_id},
+            content=_attach_debug_observability(
+                {"error": "Query routing failed", "conversation_id": conv_id},
+                include_debug_events=include_debug_events,
+            ),
         )
     except Exception as exc:
         logger.exception("Unexpected error during query for conversation %s", conv_id)
         _emit_query_completion("error", 500, error_class=type(exc).__name__)
         return JSONResponse(
             status_code=500,
-            content={"error": "Internal server error", "conversation_id": conv_id},
+            content=_attach_debug_observability(
+                {"error": "Internal server error", "conversation_id": conv_id},
+                include_debug_events=include_debug_events,
+            ),
         )
 
     # Persist the conversation with the new query and response
@@ -494,6 +549,8 @@ async def query_endpoint(
     )
 
     _emit_query_completion("success", 200)
+    if include_debug_events:
+        result.debug_observability = get_captured_events()
 
     return result
 

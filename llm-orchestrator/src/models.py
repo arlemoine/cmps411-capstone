@@ -5,7 +5,7 @@ and so services can import shared types without circular dependencies.
 """
 
 from dataclasses import dataclass, field
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +62,7 @@ class QueryResponse(BaseModel):
     conversation_id: str
     response: str
     sources: List[Source]
+    debug_observability: Optional[List[dict[str, Any]]] = None
 
 
 class ConversationHistoryResponse(BaseModel):
@@ -76,6 +77,7 @@ class ErrorResponse(BaseModel):
     """Standard error response body."""
 
     error: str
+    debug_observability: Optional[List[dict[str, Any]]] = None
 
 
 class QueryErrorResponse(BaseModel):
@@ -83,6 +85,7 @@ class QueryErrorResponse(BaseModel):
 
     error: str
     conversation_id: str
+    debug_observability: Optional[List[dict[str, Any]]] = None
 
 
 # ── Internal Dataclasses (not part of the API contract) ───────────

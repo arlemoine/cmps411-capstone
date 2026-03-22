@@ -329,8 +329,8 @@ CREATE TABLE audit_log (
 
 Emit structured JSON log lines to local stdout first. Route/mirror behavior is controlled by `OBS_LOG_TARGET`:
 
-- `local`: local stdout only
-- `cloudwatch` / `local+cloudwatch`: same local stdout plus CloudWatch mirror
+- `container`: container stdout only
+- `cloudwatch` / `container+cloudwatch`: same container stdout plus CloudWatch mirror
 - `off`: disable emission
 
 Example payload emission:

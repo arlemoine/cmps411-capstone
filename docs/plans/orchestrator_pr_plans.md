@@ -16,9 +16,9 @@ Use it as the source of truth across sessions.
 
 ### Current Focus
 
-- Preserve local-first observability for rapid iteration.
+- Preserve container+response observability as the default for rapid iteration and frontend-visible diagnostics.
 - Keep telemetry scope focused on `POST /api/query` latency and error causality.
-- PR4 is merged; next implementation focus is PR5 (schema hardening), followed by PR6 (infra handoff).
+- PR5 is merged. Current implementation focus is PR6 (operational handoff + team triage workflow).
 
 ### PR5: Telemetry Schema Hardening
 
@@ -39,12 +39,17 @@ Use it as the source of truth across sessions.
 
 ### PR6: Infra Handoff Document
 
-- Produce orchestrator-local handoff document for infra owner.
-- Document single routing variable `OBS_LOG_TARGET` and behavior by value.
-- Include required env vars, optional IAM asks, and deployment validation checklist.
-- Next execution slice:
-  - Add concrete CloudWatch verification examples for the newly added service metrics/events.
-  - Include rollback guidance specific to service-stage telemetry volume and sampling.
+- Goal:
+  - Make slow-query diagnosis repeatable in testing: any teammate should answer "why was this query slow?" in under 5 minutes using one `request_id`.
+- Deliverables:
+  - Add a dedicated runbook with a strict 5-minute triage flow and root-cause template.
+  - Add local (`docker compose logs`) and CloudWatch Logs Insights query examples for `request_id` filtering.
+  - Document interpretation guidance for request, router, and service-stage telemetry (Bedrock/RAG/MCP).
+  - Document rollback/disable toggles and env behavior (`OBS_LOG_TARGET`).
+  - Cross-link runbook from orchestrator component docs for discoverability.
+- Verification:
+  - Dry run on at least 3 known slow test queries and capture one-line root cause summary for each.
+  - Confirm a teammate unfamiliar with implementation can follow runbook without code changes.
 
 ## Planned PRs (Template)
 
@@ -87,27 +92,36 @@ Use it as the source of truth across sessions.
   - Addressed review follow-ups: single completion outcome for unexpected stop reasons, safer DEV_MODE test isolation via monkeypatch, and token usage-presence signaling.
   - Validated full orchestrator suite in container after merge preparation.
 
+- PR5: Telemetry Schema Hardening (Merged)
+  - Standardized required completion telemetry fields across endpoint/router/service boundaries.
+  - Added explicit stage attribution and error-class assertions in observability tests.
+  - Expanded integration error-path coverage for `/api/query` completion telemetry.
+
 ## Infra Handoff
 
 - Required ECS env vars (1 total):
   - `OBS_LOG_TARGET` — Single routing mode for observability writes.
     - `off`: disable structured observability events and metrics.
-    - `local`: write structured observability logs to local stdout only.
+    - `container`: write structured observability logs to container stdout only.
     - `cloudwatch`: write structured observability logs to stdout and mirror to CloudWatch via existing ECS logging.
-    - `local+cloudwatch`: same behavior as `cloudwatch`, explicit dual-target naming for team clarity.
+    - `container+cloudwatch`: same behavior as `cloudwatch`, explicit dual-target naming for team clarity.
+    - `container+response`: container stdout plus include captured raw events in `/api/query` response `debug_observability`.
+    - `cloudwatch+response`: stdout + CloudWatch mirror plus response debug payload.
+    - `container+cloudwatch+response`: full mirror plus response debug payload.
 - Hardcoded values (current implementation):
   - Metrics namespace: `HealthcareAI/Orchestrator` (app-specific, not environment-specific).
   - Sample rate: `1.0` (100%; currently fixed).
 - Optional IAM permissions:
-  - `OBS_LOG_TARGET=local`: none beyond container log collection.
-  - `OBS_LOG_TARGET=cloudwatch` or `local+cloudwatch`: use existing ECS/CloudWatch log delivery path; no direct CloudWatch Metrics API calls required.
+  - `OBS_LOG_TARGET=container` or `container+response`: none beyond container log collection.
+  - `OBS_LOG_TARGET=cloudwatch`, `container+cloudwatch`, `cloudwatch+response`, or `container+cloudwatch+response`: use existing ECS/CloudWatch log delivery path; no direct CloudWatch Metrics API calls required.
 - Verification steps:
   - Local verification (all non-`off` targets): confirm JSON log events with `event=orchestrator.query.request.started` and `event=orchestrator.query.request.completed`.
   - Local verification (all non-`off` targets): confirm structured metric payload includes `orchestrator.query.duration_ms`.
-  - Mirror verification (`cloudwatch` or `local+cloudwatch`): confirm the same JSON payloads appear in CloudWatch log streams.
+  - Mirror verification (`cloudwatch` or `container+cloudwatch`): confirm the same JSON payloads appear in CloudWatch log streams.
 - Rollback toggles:
   - Set `OBS_LOG_TARGET=off` to disable observability emission.
-  - Set `OBS_LOG_TARGET=local` to keep local rapid-iteration visibility while disabling CloudWatch mirror.
+  - Set `OBS_LOG_TARGET=container` to keep container rapid-iteration visibility while disabling CloudWatch mirror.
+  - Use non-`+response` modes to disable response debug payloads while keeping log emission.
 
 ## Alignment Checkpoint (March 20, 2026)
 
