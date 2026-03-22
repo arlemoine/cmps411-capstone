@@ -157,14 +157,18 @@ async def lifespan(app: FastAPI):
     )
 
     mcp_server_url = os.getenv("MCP_SERVER_URL", "http://mcp-server:8000")
-    mcp_svc = MCPService(base_url=mcp_server_url)
+    mcp_svc = MCPService(base_url=mcp_server_url, obs_config=obs_config)
     app.state.mcp_service = mcp_svc
     logger.info("MCP service configured (url=%s)", mcp_server_url)
 
     if aws_configured:
         try:
-            bedrock_svc = BedrockService(region=aws_region, model_id=bedrock_model_id)
-            rag_svc = RAGService(region=aws_region, kb_id=bedrock_kb_id)
+            bedrock_svc = BedrockService(
+                region=aws_region,
+                model_id=bedrock_model_id,
+                obs_config=obs_config,
+            )
+            rag_svc = RAGService(region=aws_region, kb_id=bedrock_kb_id, obs_config=obs_config)
             app.state.query_router = QueryRouter(
                 bedrock=bedrock_svc,
                 rag=rag_svc,

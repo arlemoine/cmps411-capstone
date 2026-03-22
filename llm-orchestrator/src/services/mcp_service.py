@@ -10,6 +10,13 @@ import logging
 from urllib.parse import quote
 
 import httpx
+from observability import (
+    ObservabilityConfig,
+    emit_event,
+    emit_metric,
+    stage_timer_elapsed_ms,
+    stage_timer_start,
+)
 
 logger = logging.getLogger("orchestrator.mcp")
 
@@ -341,9 +348,15 @@ class MCPService:
     handling both query-parameter and path-parameter tools transparently.
     """
 
-    def __init__(self, base_url: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        client: httpx.AsyncClient | None = None,
+        obs_config: ObservabilityConfig | None = None,
+    ) -> None:
         self._owns_client = client is None
         self._http = client or httpx.AsyncClient(base_url=base_url, timeout=30.0)
+        self._obs_config = obs_config
 
     @property
     def tool_definitions(self) -> list[dict]:
@@ -380,18 +393,138 @@ class MCPService:
             url = url.replace(f"{{{key}}}", quote(str(tool_input[key]), safe=""))
 
         query_params = {k: v for k, v in tool_input.items() if k not in entry["path_params"]}
+        stage_name = "mcp.call_tool"
+        call_start = stage_timer_start()
 
         try:
             response = await self._http.get(url, params=query_params)
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            duration_ms = stage_timer_elapsed_ms(call_start)
+            emit_event(
+                "orchestrator.mcp.call_tool.completed",
+                fields={
+                    "stage": stage_name,
+                    "status": "error",
+                    "duration_ms": round(duration_ms, 3),
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                    "http_status": exc.response.status_code,
+                },
+                level="error",
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.mcp.duration_ms",
+                duration_ms,
+                unit="Milliseconds",
+                dimensions={
+                    "stage": stage_name,
+                    "status": "error",
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                },
+                fields={"http_status": exc.response.status_code},
+                config=self._obs_config,
+            )
             raise MCPServiceError(
                 f"MCP tool {name!r} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.RequestError as exc:
+            duration_ms = stage_timer_elapsed_ms(call_start)
+            emit_event(
+                "orchestrator.mcp.call_tool.completed",
+                fields={
+                    "stage": stage_name,
+                    "status": "error",
+                    "duration_ms": round(duration_ms, 3),
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                    "error_kind": type(exc).__name__,
+                },
+                level="error",
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.mcp.duration_ms",
+                duration_ms,
+                unit="Milliseconds",
+                dimensions={
+                    "stage": stage_name,
+                    "status": "error",
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                },
+                fields={"error_kind": type(exc).__name__},
+                config=self._obs_config,
+            )
             raise MCPServiceError(f"MCP connection error for tool {name!r}: {exc}") from exc
+        try:
+            result = response.json()
+        except ValueError as exc:
+            duration_ms = stage_timer_elapsed_ms(call_start)
+            emit_event(
+                "orchestrator.mcp.call_tool.completed",
+                fields={
+                    "stage": stage_name,
+                    "status": "error",
+                    "duration_ms": round(duration_ms, 3),
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                    "error_kind": "InvalidJSON",
+                },
+                level="error",
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.mcp.duration_ms",
+                duration_ms,
+                unit="Milliseconds",
+                dimensions={
+                    "stage": stage_name,
+                    "status": "error",
+                    "tool_name": name,
+                    "error_class": "MCPServiceError",
+                },
+                fields={"error_kind": "InvalidJSON"},
+                config=self._obs_config,
+            )
+            raise MCPServiceError(f"MCP tool {name!r} returned invalid JSON") from exc
 
-        return response.json()
+        if isinstance(result, list):
+            record_count = len(result)
+        elif isinstance(result, dict):
+            # Top-level dict payloads represent a single response envelope.
+            record_count = 1
+        else:
+            record_count = 0
+
+        duration_ms = stage_timer_elapsed_ms(call_start)
+        emit_event(
+            "orchestrator.mcp.call_tool.completed",
+            fields={
+                "stage": stage_name,
+                "status": "success",
+                "duration_ms": round(duration_ms, 3),
+                "tool_name": name,
+                "record_count": record_count,
+            },
+            config=self._obs_config,
+        )
+        emit_metric(
+            "orchestrator.mcp.duration_ms",
+            duration_ms,
+            unit="Milliseconds",
+            dimensions={
+                "stage": stage_name,
+                "status": "success",
+                "tool_name": name,
+            },
+            fields={"record_count": record_count},
+            config=self._obs_config,
+        )
+
+        return result
 
     async def close(self) -> None:
         """Close the underlying HTTP client (only if created internally)."""

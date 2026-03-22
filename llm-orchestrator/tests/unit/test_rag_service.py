@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 from botocore.exceptions import ClientError
 
 from models import Source
+import services.rag_service as rag_module
 from services.rag_service import RAGService, RAGServiceError
 
 
@@ -253,3 +254,73 @@ class TestRAGServicePresignedUrls:
 
         assert sources[0].url == ""
         mock_s3.generate_presigned_url.assert_not_called()
+
+
+@pytest.mark.asyncio
+class TestRAGServiceObservability:
+
+    async def test_retrieve_success_emits_duration_metric_and_event(self, monkeypatch):
+        """Successful retrieve emits stage-level completion telemetry."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(rag_module, "emit_event", event_spy)
+        monkeypatch.setattr(rag_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(rag_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(rag_module, "stage_timer_elapsed_ms", lambda _start: 11.5)
+
+        service = RAGService(region="us-east-1", kb_id="kb-123", client=make_mock_kb_client())
+        chunks = await service.retrieve("What is diabetes?")
+
+        assert len(chunks) == 2
+        metric_calls = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.rag.duration_ms"
+        ]
+        assert metric_calls
+        metric_dims = metric_calls[-1].kwargs["dimensions"]
+        assert metric_dims["status"] == "success"
+        assert metric_dims["stage"] == "rag.retrieve"
+
+        event_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.rag.retrieve.completed"
+        ]
+        assert event_calls
+        event_fields = event_calls[-1].kwargs["fields"]
+        assert event_fields["status"] == "success"
+        assert event_fields["chunk_count"] == 2
+
+    async def test_retrieve_error_emits_error_metric_and_event(self, monkeypatch):
+        """Client errors emit error telemetry before RAGServiceError is raised."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(rag_module, "emit_event", event_spy)
+        monkeypatch.setattr(rag_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(rag_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(rag_module, "stage_timer_elapsed_ms", lambda _start: 9.0)
+
+        mock_client = MagicMock()
+        mock_client.retrieve.side_effect = ClientError(
+            {"Error": {"Code": "ResourceNotFoundException", "Message": "KB not found"}},
+            "Retrieve",
+        )
+        service = RAGService(region="us-east-1", kb_id="kb-bad", client=mock_client)
+
+        with pytest.raises(RAGServiceError):
+            await service.retrieve("Missing")
+
+        metric_calls = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.rag.duration_ms"
+        ]
+        assert metric_calls
+        assert metric_calls[-1].kwargs["dimensions"]["status"] == "error"
+
+        event_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.rag.retrieve.completed"
+        ]
+        assert event_calls
+        assert event_calls[-1].kwargs["fields"]["error_class"] == "RAGServiceError"
