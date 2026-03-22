@@ -12,41 +12,32 @@ Use it as the source of truth across sessions.
 3. Keep scope limited to llm-orchestrator unless explicitly expanded.
 4. For cross-cutting work, list infra asks under "Infra Handoff" instead of editing infra files from this plan.
 
-## Active Plan (March 21, 2026)
+## Active Plan (March 22, 2026)
 
 ### Current Focus
 
-- Adopt local-first observability for rapid iteration.
+- Preserve local-first observability for rapid iteration.
 - Keep telemetry scope focused on `POST /api/query` latency and error causality.
-- PR4 is the active implementation target; PR5-PR6 continue as scoped follow-ons.
-
-### PR4: External Boundary Telemetry
-
-- Instrument only `api/query` external waits: Bedrock converse, RAG retrieve, MCP tool call.
-- Capture latency, retry count, chunk/tool metadata, and error class with stage attribution.
-- Preserve existing response contracts and status mappings.
-- Implementation status (March 22, 2026):
-  - Added service-stage telemetry in orchestrator code for:
-    - `orchestrator.bedrock.duration_ms`, `orchestrator.bedrock.tokens_total`, `orchestrator.bedrock.retry_count`
-    - `orchestrator.rag.duration_ms`
-    - `orchestrator.mcp.duration_ms`
-  - Added service completion events with stage attribution for success/error paths:
-    - `orchestrator.bedrock.converse.completed`
-    - `orchestrator.rag.retrieve.completed`
-    - `orchestrator.mcp.call_tool.completed`
-  - Added targeted unit coverage in service test modules and validated integration telemetry tests.
+- PR4 is merged; next implementation focus is PR5 (schema hardening), followed by PR6 (infra handoff).
 
 ### PR5: Telemetry Schema Hardening
 
 - Standardize minimal telemetry fields shared by endpoint, router, and service-stage events.
 - Require `request_id`, `conversation_id` (when available), `stage`, `status`, `duration_ms`, and `error_class` (if any).
 - Ensure all failure paths include stage attribution.
+- Next execution slice:
+  - Add explicit schema assertions in service/unit tests for required fields.
+  - Normalize stage naming values and ensure one completion outcome per service call.
+  - Verify token metrics and usage-presence signaling remain low-cardinality.
 
 ### PR6: Infra Handoff Document
 
 - Produce orchestrator-local handoff document for infra owner.
 - Document single routing variable `OBS_LOG_TARGET` and behavior by value.
 - Include required env vars, optional IAM asks, and deployment validation checklist.
+- Next execution slice:
+  - Add concrete CloudWatch verification examples for the newly added service metrics/events.
+  - Include rollback guidance specific to service-stage telemetry volume and sampling.
 
 ## Planned PRs (Template)
 
@@ -81,6 +72,13 @@ Use it as the source of truth across sessions.
   - Wired startup `ObservabilityConfig` into `QueryRouter` construction.
   - Added router telemetry unit coverage and startup wiring integration coverage.
   - Hardened async tests with class-level markers for strict-mode compatibility.
+
+- PR4: External Boundary Telemetry (Merged PR #27)
+  - Instrumented Bedrock, RAG, and MCP service boundaries for latency and error attribution.
+  - Added Bedrock token and retry telemetry (`orchestrator.bedrock.tokens_total`, `orchestrator.bedrock.retry_count`).
+  - Added completion events for service stages with success/error status and stage attribution.
+  - Addressed review follow-ups: single completion outcome for unexpected stop reasons, safer DEV_MODE test isolation via monkeypatch, and token usage-presence signaling.
+  - Validated full orchestrator suite in container after merge preparation.
 
 ## Infra Handoff
 
