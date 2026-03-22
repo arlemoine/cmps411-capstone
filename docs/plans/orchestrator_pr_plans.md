@@ -29,6 +29,13 @@ Use it as the source of truth across sessions.
   - Add explicit schema assertions in service/unit tests for required fields.
   - Normalize stage naming values and ensure one completion outcome per service call.
   - Verify token metrics and usage-presence signaling remain low-cardinality.
+- Implementation status (working branch):
+  - Added explicit `stage` attribution for `/api/query` request lifecycle telemetry (`query.request`) in start/completion events and duration metric dimensions.
+  - Added schema assertions in orchestrator observability tests for required completion fields (`stage`, `status`, `duration_ms`, and `error_class` on error paths) across Bedrock, RAG, MCP, QueryRouter, and `/api/query` integration coverage.
+  - Added integration coverage for `/api/query` 502 path to verify completion telemetry contains stage attribution and error class.
+  - Expanded `/api/query` integration error-path coverage to include `BedrockServiceError`, `RAGServiceError`, `MCPServiceError`, and `QueryRouterError`, all asserting stage-attributed completion telemetry.
+  - Added Bedrock token metric cardinality assertions ensuring dimensions remain low-cardinality (`stage`, `direction`) while `usage_present` and `model_id` remain fields.
+  - Verification evidence: `python -m pytest --tb=short -q` in `llm-orchestrator` passed (`171 passed`).
 
 ### PR6: Infra Handoff Document
 

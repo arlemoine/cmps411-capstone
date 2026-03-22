@@ -288,12 +288,26 @@ class TestBedrockServiceObservability:
         assert "orchestrator.bedrock.retry_count" in metric_names
         assert metric_names.count("orchestrator.bedrock.tokens_total") == 2
 
+        token_metrics = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.tokens_total"
+        ]
+        assert len(token_metrics) == 2
+        directions = {call.kwargs["dimensions"]["direction"] for call in token_metrics}
+        assert directions == {"input", "output"}
+        for call in token_metrics:
+            assert set(call.kwargs["dimensions"].keys()) == {"stage", "direction"}
+            assert "model_id" not in call.kwargs["dimensions"]
+            assert isinstance(call.kwargs["fields"]["usage_present"], bool)
+            assert "model_id" in call.kwargs["fields"]
+
         completed_events = [
             c for c in event_spy.call_args_list
             if c.args and c.args[0] == "orchestrator.bedrock.converse.completed"
         ]
         assert completed_events
         event_fields = completed_events[-1].kwargs["fields"]
+        assert event_fields["duration_ms"] >= 0
         assert event_fields["status"] == "success"
         assert event_fields["stage"] == "bedrock.converse"
 
@@ -320,6 +334,8 @@ class TestBedrockServiceObservability:
         ]
         assert completed_events
         fields = completed_events[-1].kwargs["fields"]
+        assert fields["duration_ms"] >= 0
+        assert fields["stage"] == "bedrock.converse"
         assert fields["status"] == "error"
         assert fields["error_class"] == "BedrockServiceError"
 
@@ -357,7 +373,11 @@ class TestBedrockServiceObservability:
             if c.args and c.args[0] == "orchestrator.bedrock.converse.completed"
         ]
         assert len(completion_events) == 1
-        assert completion_events[0].kwargs["fields"]["status"] == "error"
+        completion_fields = completion_events[0].kwargs["fields"]
+        assert completion_fields["stage"] == "bedrock.converse"
+        assert completion_fields["status"] == "error"
+        assert completion_fields["duration_ms"] >= 0
+        assert completion_fields["error_class"] == "BedrockServiceError"
 
         duration_metrics = [
             c for c in metric_spy.call_args_list
@@ -393,5 +413,10 @@ class TestBedrockServiceObservability:
         assert len(token_metrics) == 2
         assert token_metrics[0].args[1] == 0
         assert token_metrics[1].args[1] == 0
+        for call in token_metrics:
+            assert set(call.kwargs["dimensions"].keys()) == {"stage", "direction"}
+            assert "model_id" not in call.kwargs["dimensions"]
+            assert isinstance(call.kwargs["fields"]["usage_present"], bool)
+            assert "model_id" in call.kwargs["fields"]
         assert token_metrics[0].kwargs["fields"]["usage_present"] is False
         assert token_metrics[1].kwargs["fields"]["usage_present"] is False

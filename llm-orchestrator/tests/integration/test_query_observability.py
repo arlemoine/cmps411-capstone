@@ -13,6 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from models import QueryResponse, Source
+from services.bedrock_service import BedrockServiceError
+from services.mcp_service import MCPServiceError
+from services.query_router import QueryRouterError
+from services.rag_service import RAGServiceError
 
 
 def _capture_observability_logger() -> tuple[logging.Logger, StringIO]:
@@ -77,6 +81,35 @@ def _parse_payloads(stream: StringIO) -> list[dict]:
     return payloads
 
 
+def _assert_query_error_telemetry(
+    payloads: list[dict],
+    *,
+    request_id: str,
+    conversation_id: str,
+    error_class: str,
+) -> None:
+    completed = next(
+        p for p in payloads if p.get("event") == "orchestrator.query.request.completed"
+    )
+    metric = next(
+        p for p in payloads if "orchestrator.query.duration_ms" in p
+    )
+
+    assert completed["request_id"] == request_id
+    assert completed["conversation_id"] == conversation_id
+    assert completed["stage"] == "query.request"
+    assert completed["status"] == "error"
+    assert completed["status_code"] == 502
+    assert completed["duration_ms"] >= 0
+    assert completed["error_class"] == error_class
+
+    assert metric["request_id"] == request_id
+    assert metric["conversation_id"] == conversation_id
+    assert metric["stage"] == "query.request"
+    assert metric["status"] == "error"
+    assert metric["error_class"] == error_class
+
+
 class TestQueryObservability:
 
     def test_query_emits_lifecycle_event_and_metric_when_enabled(self, enabled_query_client):
@@ -105,12 +138,19 @@ class TestQueryObservability:
         )
 
         assert started["request_id"] == "req-pr2-123"
+        assert started["stage"] == "query.request"
+        assert started["endpoint"] == "/api/query"
+        assert started["status"] == "started"
         assert completed["request_id"] == "req-pr2-123"
         assert completed["conversation_id"] == conversation_id
+        assert completed["stage"] == "query.request"
         assert completed["status"] == "success"
+        assert completed["status_code"] == 200
+        assert completed["duration_ms"] >= 0
 
         assert metric["request_id"] == "req-pr2-123"
         assert metric["conversation_id"] == conversation_id
+        assert metric["stage"] == "query.request"
         assert metric["endpoint"] == "/api/query"
         assert metric["status"] == "success"
         assert metric["orchestrator.query.duration_ms"] >= 0
@@ -153,3 +193,42 @@ class TestQueryObservability:
 
         assert response.status_code == 200
         assert called["count"] == 1
+
+    @pytest.mark.parametrize(
+        "error_factory,expected_error_class",
+        [
+            (lambda: BedrockServiceError("bedrock unavailable"), "BedrockServiceError"),
+            (lambda: RAGServiceError("kb unavailable"), "RAGServiceError"),
+            (lambda: MCPServiceError("mcp unavailable"), "MCPServiceError"),
+            (lambda: QueryRouterError("router failed"), "QueryRouterError"),
+        ],
+    )
+    def test_query_error_emits_completed_event_with_stage_and_error_class(
+        self,
+        enabled_query_client,
+        mock_router,
+        error_factory,
+        expected_error_class,
+    ):
+        logger, stream = _capture_observability_logger()
+        request_id = f"req-pr5-error-{expected_error_class.lower()}"
+        mock_router.process = AsyncMock(side_effect=error_factory())
+
+        response = enabled_query_client.post(
+            "/api/query",
+            json={"query": "What is diabetes?"},
+            headers={"X-Request-ID": request_id},
+        )
+
+        assert response.status_code == 502
+        conversation_id = response.json()["conversation_id"]
+
+        payloads = _parse_payloads(stream)
+        _assert_query_error_telemetry(
+            payloads,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            error_class=expected_error_class,
+        )
+
+        logger.handlers.clear()

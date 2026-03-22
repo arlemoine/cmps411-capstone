@@ -369,7 +369,11 @@ async def query_endpoint(
 
     emit_event(
         "orchestrator.query.request.started",
-        fields={"endpoint": "/api/query", "status": "started"},
+        fields={
+            "stage": "query.request",
+            "endpoint": "/api/query",
+            "status": "started",
+        },
         config=obs_config,
     )
 
@@ -380,12 +384,14 @@ async def query_endpoint(
     ) -> None:
         elapsed_ms = stage_timer_elapsed_ms(request_timer)
         event_fields = {
+            "stage": "query.request",
             "endpoint": "/api/query",
             "status": status,
             "status_code": status_code,
             "duration_ms": round(elapsed_ms, 3),
         }
         metric_dimensions = {
+            "stage": "query.request",
             "endpoint": "/api/query",
             "status": status,
         }
