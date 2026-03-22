@@ -330,3 +330,68 @@ class TestBedrockServiceObservability:
         assert duration_metrics
         dims = duration_metrics[-1].kwargs["dimensions"]
         assert dims["status"] == "error"
+
+    async def test_converse_unexpected_stop_reason_emits_single_error_completion(self, monkeypatch):
+        """Unexpected stop reason should emit one completion event with error status only."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(bedrock_module, "emit_event", event_spy)
+        monkeypatch.setattr(bedrock_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(bedrock_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(bedrock_module, "stage_timer_elapsed_ms", lambda _start: 31.0)
+
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "stopReason": "max_tokens",
+            "output": {"message": {"role": "assistant", "content": [{"text": "..."}]}},
+            "usage": {"inputTokens": 0, "outputTokens": 0},
+        }
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        with pytest.raises(BedrockServiceError, match="Unexpected stop_reason"):
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        completion_events = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.converse.completed"
+        ]
+        assert len(completion_events) == 1
+        assert completion_events[0].kwargs["fields"]["status"] == "error"
+
+        duration_metrics = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.duration_ms"
+        ]
+        assert len(duration_metrics) == 1
+        assert duration_metrics[0].kwargs["dimensions"]["status"] == "error"
+
+    async def test_converse_emits_zero_token_metrics_when_usage_missing(self, monkeypatch):
+        """Token metrics should still emit with zero values when usage block is absent."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(bedrock_module, "emit_event", event_spy)
+        monkeypatch.setattr(bedrock_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(bedrock_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(bedrock_module, "stage_timer_elapsed_ms", lambda _start: 12.0)
+
+        mock_client = MagicMock()
+        mock_client.converse.return_value = {
+            "stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": [{"text": "OK"}]}},
+        }
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        result = await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert result.stop_reason == "end_turn"
+        token_metrics = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.tokens_total"
+        ]
+        assert len(token_metrics) == 2
+        assert token_metrics[0].args[1] == 0
+        assert token_metrics[1].args[1] == 0
+        assert token_metrics[0].kwargs["fields"]["usage_present"] is False
+        assert token_metrics[1].kwargs["fields"]["usage_present"] is False

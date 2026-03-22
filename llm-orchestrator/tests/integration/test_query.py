@@ -189,10 +189,9 @@ class TestGlobalExceptionHandler:
         assert body["debug"]["exception_type"] == "RuntimeError"
         assert "test boom" in body["debug"]["exception_message"]
 
-    async def test_global_500_no_debug_without_dev_mode(self):
+    async def test_global_500_no_debug_without_dev_mode(self, monkeypatch):
         """Without DEV_MODE, the global 500 handler omits debug details."""
-        import os
-        os.environ.pop("DEV_MODE", None)
+        monkeypatch.delenv("DEV_MODE", raising=False)
         from main import global_exception_handler
 
         exc = ValueError("secret details")
@@ -202,9 +201,6 @@ class TestGlobalExceptionHandler:
         body = json.loads(response.body)
         assert body["error"] == "Internal server error"
         assert "debug" not in body
-
-        # Restore DEV_MODE for other tests
-        os.environ["DEV_MODE"] = "true"
 
 
 class TestStartupWiring:

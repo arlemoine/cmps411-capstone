@@ -245,61 +245,28 @@ class BedrockService:
             )
             raise BedrockServiceError(f"Unexpected Bedrock response format: {exc}") from exc
 
-        usage = response.get("usage", {})
+        usage_present = "usage" in response
+        usage = response.get("usage") or {}
         input_tokens = int(usage.get("inputTokens") or usage.get("input_tokens") or 0)
         output_tokens = int(usage.get("outputTokens") or usage.get("output_tokens") or 0)
-        if input_tokens > 0:
-            emit_metric(
-                "orchestrator.bedrock.tokens_total",
-                input_tokens,
-                unit="Count",
-                dimensions={"stage": stage_name, "direction": "input"},
-                fields={"model_id": self._model_id},
-                config=self._obs_config,
-            )
-        if output_tokens > 0:
-            emit_metric(
-                "orchestrator.bedrock.tokens_total",
-                output_tokens,
-                unit="Count",
-                dimensions={"stage": stage_name, "direction": "output"},
-                fields={"model_id": self._model_id},
-                config=self._obs_config,
-            )
+        emit_metric(
+            "orchestrator.bedrock.tokens_total",
+            input_tokens,
+            unit="Count",
+            dimensions={"stage": stage_name, "direction": "input"},
+            fields={"model_id": self._model_id, "usage_present": usage_present},
+            config=self._obs_config,
+        )
+        emit_metric(
+            "orchestrator.bedrock.tokens_total",
+            output_tokens,
+            unit="Count",
+            dimensions={"stage": stage_name, "direction": "output"},
+            fields={"model_id": self._model_id, "usage_present": usage_present},
+            config=self._obs_config,
+        )
 
         duration_ms = stage_timer_elapsed_ms(call_start)
-        emit_event(
-            "orchestrator.bedrock.converse.completed",
-            fields={
-                "stage": stage_name,
-                "status": "success",
-                "duration_ms": round(duration_ms, 3),
-                "model_id": self._model_id,
-                "stop_reason": stop_reason,
-                "retry_count": retry_count,
-            },
-            config=self._obs_config,
-        )
-        emit_metric(
-            "orchestrator.bedrock.duration_ms",
-            duration_ms,
-            unit="Milliseconds",
-            dimensions={"stage": stage_name, "status": "success"},
-            fields={
-                "model_id": self._model_id,
-                "stop_reason": stop_reason,
-                "retry_count": retry_count,
-            },
-            config=self._obs_config,
-        )
-        emit_metric(
-            "orchestrator.bedrock.retry_count",
-            retry_count,
-            unit="Count",
-            dimensions={"stage": stage_name, "status": "success"},
-            fields={"model_id": self._model_id, "stop_reason": stop_reason},
-            config=self._obs_config,
-        )
 
         if stop_reason == "end_turn":
             text_parts = [
@@ -308,6 +275,38 @@ class BedrockService:
                 if "text" in block
             ]
             text = "\n".join(text_parts)
+            emit_event(
+                "orchestrator.bedrock.converse.completed",
+                fields={
+                    "stage": stage_name,
+                    "status": "success",
+                    "duration_ms": round(duration_ms, 3),
+                    "model_id": self._model_id,
+                    "stop_reason": stop_reason,
+                    "retry_count": retry_count,
+                },
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.bedrock.duration_ms",
+                duration_ms,
+                unit="Milliseconds",
+                dimensions={"stage": stage_name, "status": "success"},
+                fields={
+                    "model_id": self._model_id,
+                    "stop_reason": stop_reason,
+                    "retry_count": retry_count,
+                },
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.bedrock.retry_count",
+                retry_count,
+                unit="Count",
+                dimensions={"stage": stage_name, "status": "success"},
+                fields={"model_id": self._model_id, "stop_reason": stop_reason},
+                config=self._obs_config,
+            )
             return ConverseResult(stop_reason="end_turn", text=text, raw_message=message)
 
         if stop_reason == "tool_use":
@@ -321,7 +320,71 @@ class BedrockService:
                 if "toolUse" in block
             ]
             if not tool_requests:
+                emit_event(
+                    "orchestrator.bedrock.converse.completed",
+                    fields={
+                        "stage": stage_name,
+                        "status": "error",
+                        "duration_ms": round(duration_ms, 3),
+                        "model_id": self._model_id,
+                        "stop_reason": stop_reason,
+                        "retry_count": retry_count,
+                        "error_class": "BedrockServiceError",
+                        "error_code": "MissingToolUseBlocks",
+                    },
+                    level="error",
+                    config=self._obs_config,
+                )
+                emit_metric(
+                    "orchestrator.bedrock.duration_ms",
+                    duration_ms,
+                    unit="Milliseconds",
+                    dimensions={
+                        "stage": stage_name,
+                        "status": "error",
+                        "error_class": "BedrockServiceError",
+                    },
+                    fields={
+                        "model_id": self._model_id,
+                        "stop_reason": stop_reason,
+                        "retry_count": retry_count,
+                        "error_code": "MissingToolUseBlocks",
+                    },
+                    config=self._obs_config,
+                )
                 raise BedrockServiceError("Bedrock returned tool_use with no toolUse blocks")
+            emit_event(
+                "orchestrator.bedrock.converse.completed",
+                fields={
+                    "stage": stage_name,
+                    "status": "success",
+                    "duration_ms": round(duration_ms, 3),
+                    "model_id": self._model_id,
+                    "stop_reason": stop_reason,
+                    "retry_count": retry_count,
+                },
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.bedrock.duration_ms",
+                duration_ms,
+                unit="Milliseconds",
+                dimensions={"stage": stage_name, "status": "success"},
+                fields={
+                    "model_id": self._model_id,
+                    "stop_reason": stop_reason,
+                    "retry_count": retry_count,
+                },
+                config=self._obs_config,
+            )
+            emit_metric(
+                "orchestrator.bedrock.retry_count",
+                retry_count,
+                unit="Count",
+                dimensions={"stage": stage_name, "status": "success"},
+                fields={"model_id": self._model_id, "stop_reason": stop_reason},
+                config=self._obs_config,
+            )
             return ConverseResult(
                 stop_reason="tool_use",
                 tool_requests=tool_requests,
