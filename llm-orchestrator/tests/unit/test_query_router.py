@@ -382,6 +382,7 @@ class TestQueryRouterTelemetry:
         fields = completed_calls[0].kwargs["fields"]
         assert fields["stage"] == "query_router.process"
         assert fields["status"] == "success"
+        assert fields["duration_ms"] >= 0
         assert fields["iteration_count"] == 1
         assert fields["tool_dispatch_count_total"] == 0
         assert fields["rag_call_count"] == 0
@@ -456,7 +457,9 @@ class TestQueryRouterTelemetry:
         ]
         assert len(completed_calls) == 1
         completed_fields = completed_calls[0].kwargs["fields"]
+        assert completed_fields["stage"] == "query_router.process"
         assert completed_fields["status"] == "error"
+        assert completed_fields["duration_ms"] >= 0
         assert completed_fields["error_stage"] == "query_router.dispatch"
         assert completed_fields["error_class"] == "MCPServiceError"
 
@@ -531,6 +534,9 @@ class TestQueryRouterTelemetry:
         ]
         assert len(completed_calls) == 1
         fields = completed_calls[0].kwargs["fields"]
+        assert fields["stage"] == "query_router.process"
         assert fields["status"] == "error"
+        assert fields["duration_ms"] >= 0
         assert fields["error_stage"] == "query_router.max_iterations"
         assert fields["iteration_count"] == QueryRouter.MAX_ITERATIONS
+        assert fields["error_class"] == "QueryRouterError"

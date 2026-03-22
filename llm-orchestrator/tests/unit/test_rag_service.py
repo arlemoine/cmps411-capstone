@@ -288,7 +288,9 @@ class TestRAGServiceObservability:
         ]
         assert event_calls
         event_fields = event_calls[-1].kwargs["fields"]
+        assert event_fields["stage"] == "rag.retrieve"
         assert event_fields["status"] == "success"
+        assert event_fields["duration_ms"] >= 0
         assert event_fields["chunk_count"] == 2
 
     async def test_retrieve_error_emits_error_metric_and_event(self, monkeypatch):
@@ -323,4 +325,8 @@ class TestRAGServiceObservability:
             if c.args and c.args[0] == "orchestrator.rag.retrieve.completed"
         ]
         assert event_calls
-        assert event_calls[-1].kwargs["fields"]["error_class"] == "RAGServiceError"
+        fields = event_calls[-1].kwargs["fields"]
+        assert fields["stage"] == "rag.retrieve"
+        assert fields["status"] == "error"
+        assert fields["duration_ms"] >= 0
+        assert fields["error_class"] == "RAGServiceError"

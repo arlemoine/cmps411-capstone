@@ -269,7 +269,9 @@ class TestMCPServiceObservability:
         ]
         assert event_calls
         fields = event_calls[-1].kwargs["fields"]
+        assert fields["stage"] == "mcp.call_tool"
         assert fields["status"] == "success"
+        assert fields["duration_ms"] >= 0
         assert fields["tool_name"] == "get_patients_by_age"
 
     async def test_call_tool_http_error_emits_error_event_and_metric(self, monkeypatch):
@@ -301,5 +303,7 @@ class TestMCPServiceObservability:
         ]
         assert event_calls
         fields = event_calls[-1].kwargs["fields"]
+        assert fields["stage"] == "mcp.call_tool"
         assert fields["status"] == "error"
+        assert fields["duration_ms"] >= 0
         assert fields["error_class"] == "MCPServiceError"
