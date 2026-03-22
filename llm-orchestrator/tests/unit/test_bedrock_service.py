@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from botocore.exceptions import ClientError
 
 from models import ConverseResult, ToolRequest
+import services.bedrock_service as bedrock_module
 from services.bedrock_service import BedrockService, BedrockServiceError
 
 
@@ -195,6 +196,7 @@ def _make_client_error(code: str, message: str = "error") -> ClientError:
 _END_TURN_RESPONSE = {
     "stopReason": "end_turn",
     "output": {"message": {"role": "assistant", "content": [{"text": "OK"}]}},
+    "usage": {"inputTokens": 12, "outputTokens": 5},
 }
 
 
@@ -259,3 +261,72 @@ class TestBedrockServiceThrottleRetry:
             await service.converse("System.", [{"role": "user", "content": "Hi"}])
 
         assert mock_client.converse.call_count == 1
+
+
+@pytest.mark.asyncio
+class TestBedrockServiceObservability:
+
+    async def test_converse_success_emits_duration_retry_and_token_metrics(self, monkeypatch):
+        """Successful converse emits completion event and stage-level metrics."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(bedrock_module, "emit_event", event_spy)
+        monkeypatch.setattr(bedrock_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(bedrock_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(bedrock_module, "stage_timer_elapsed_ms", lambda _start: 42.0)
+
+        mock_client = MagicMock()
+        mock_client.converse.return_value = _END_TURN_RESPONSE
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        result = await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        assert result.stop_reason == "end_turn"
+        metric_names = [c.args[0] for c in metric_spy.call_args_list if c.args]
+        assert "orchestrator.bedrock.duration_ms" in metric_names
+        assert "orchestrator.bedrock.retry_count" in metric_names
+        assert metric_names.count("orchestrator.bedrock.tokens_total") == 2
+
+        completed_events = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.converse.completed"
+        ]
+        assert completed_events
+        event_fields = completed_events[-1].kwargs["fields"]
+        assert event_fields["status"] == "success"
+        assert event_fields["stage"] == "bedrock.converse"
+
+    async def test_converse_error_emits_error_event_and_metric(self, monkeypatch):
+        """ClientError non-throttle path emits error telemetry before raising."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(bedrock_module, "emit_event", event_spy)
+        monkeypatch.setattr(bedrock_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(bedrock_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(bedrock_module, "stage_timer_elapsed_ms", lambda _start: 17.0)
+
+        mock_client = MagicMock()
+        mock_client.converse.side_effect = _make_client_error("AccessDeniedException")
+        service = BedrockService(region="us-east-1", model_id="test", client=mock_client)
+
+        with pytest.raises(BedrockServiceError):
+            await service.converse("System.", [{"role": "user", "content": "Hi"}])
+
+        completed_events = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.converse.completed"
+        ]
+        assert completed_events
+        fields = completed_events[-1].kwargs["fields"]
+        assert fields["status"] == "error"
+        assert fields["error_class"] == "BedrockServiceError"
+
+        duration_metrics = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.bedrock.duration_ms"
+        ]
+        assert duration_metrics
+        dims = duration_metrics[-1].kwargs["dimensions"]
+        assert dims["status"] == "error"

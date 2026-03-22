@@ -7,7 +7,9 @@ Uses httpx transport mocking to avoid real HTTP calls.
 import json
 import pytest
 import httpx
+from unittest.mock import MagicMock
 
+import services.mcp_service as mcp_module
 from services.mcp_service import MCPService, MCPServiceError, _TOOL_REGISTRY
 
 
@@ -233,3 +235,71 @@ class TestMCPServiceCallToolValidation:
 
         with pytest.raises(MCPServiceError, match="patient_id"):
             await service.call_tool("get_patient_full_info", {})
+
+
+@pytest.mark.asyncio
+class TestMCPServiceObservability:
+
+    async def test_call_tool_success_emits_duration_event_and_metric(self, monkeypatch):
+        """Successful MCP calls emit completion telemetry with tool attribution."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(mcp_module, "emit_event", event_spy)
+        monkeypatch.setattr(mcp_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(mcp_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(mcp_module, "stage_timer_elapsed_ms", lambda _start: 13.0)
+
+        service = make_service(make_mock_transport(200, {"patients": [{"id": "abc"}]}))
+        result = await service.call_tool("get_patients_by_age", {"min_age": 50})
+
+        assert "patients" in result
+        metric_calls = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.mcp.duration_ms"
+        ]
+        assert metric_calls
+        dims = metric_calls[-1].kwargs["dimensions"]
+        assert dims["status"] == "success"
+        assert dims["tool_name"] == "get_patients_by_age"
+
+        event_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.mcp.call_tool.completed"
+        ]
+        assert event_calls
+        fields = event_calls[-1].kwargs["fields"]
+        assert fields["status"] == "success"
+        assert fields["tool_name"] == "get_patients_by_age"
+
+    async def test_call_tool_http_error_emits_error_event_and_metric(self, monkeypatch):
+        """HTTP failures emit error telemetry before MCPServiceError is raised."""
+        event_spy = MagicMock()
+        metric_spy = MagicMock()
+
+        monkeypatch.setattr(mcp_module, "emit_event", event_spy)
+        monkeypatch.setattr(mcp_module, "emit_metric", metric_spy)
+        monkeypatch.setattr(mcp_module, "stage_timer_start", lambda: 0.0)
+        monkeypatch.setattr(mcp_module, "stage_timer_elapsed_ms", lambda _start: 8.0)
+
+        service = make_service(make_mock_transport(500, {"detail": "Server error"}))
+        with pytest.raises(MCPServiceError):
+            await service.call_tool("get_sc_clinical_reminders", {})
+
+        metric_calls = [
+            c for c in metric_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.mcp.duration_ms"
+        ]
+        assert metric_calls
+        dims = metric_calls[-1].kwargs["dimensions"]
+        assert dims["status"] == "error"
+        assert dims["error_class"] == "MCPServiceError"
+
+        event_calls = [
+            c for c in event_spy.call_args_list
+            if c.args and c.args[0] == "orchestrator.mcp.call_tool.completed"
+        ]
+        assert event_calls
+        fields = event_calls[-1].kwargs["fields"]
+        assert fields["status"] == "error"
+        assert fields["error_class"] == "MCPServiceError"

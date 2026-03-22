@@ -234,9 +234,21 @@ class TestStartupWiring:
                 captured["mcp"] = mcp
                 captured["obs_config"] = obs_config
 
-        monkeypatch.setattr(main, "BedrockService", lambda region, model_id: fake_bedrock)
-        monkeypatch.setattr(main, "RAGService", lambda region, kb_id: fake_rag)
-        monkeypatch.setattr(main, "MCPService", lambda base_url: fake_mcp)
+        monkeypatch.setattr(
+            main,
+            "BedrockService",
+            lambda region, model_id, obs_config=None: fake_bedrock,
+        )
+        monkeypatch.setattr(
+            main,
+            "RAGService",
+            lambda region, kb_id, obs_config=None: fake_rag,
+        )
+        monkeypatch.setattr(
+            main,
+            "MCPService",
+            lambda base_url, obs_config=None: fake_mcp,
+        )
         monkeypatch.setattr(main, "QueryRouter", FakeQueryRouter)
 
         with TestClient(main.app):

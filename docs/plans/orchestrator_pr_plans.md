@@ -25,6 +25,16 @@ Use it as the source of truth across sessions.
 - Instrument only `api/query` external waits: Bedrock converse, RAG retrieve, MCP tool call.
 - Capture latency, retry count, chunk/tool metadata, and error class with stage attribution.
 - Preserve existing response contracts and status mappings.
+- Implementation status (March 22, 2026):
+  - Added service-stage telemetry in orchestrator code for:
+    - `orchestrator.bedrock.duration_ms`, `orchestrator.bedrock.tokens_total`, `orchestrator.bedrock.retry_count`
+    - `orchestrator.rag.duration_ms`
+    - `orchestrator.mcp.duration_ms`
+  - Added service completion events with stage attribution for success/error paths:
+    - `orchestrator.bedrock.converse.completed`
+    - `orchestrator.rag.retrieve.completed`
+    - `orchestrator.mcp.call_tool.completed`
+  - Added targeted unit coverage in service test modules and validated integration telemetry tests.
 
 ### PR5: Telemetry Schema Hardening
 
