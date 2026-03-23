@@ -46,7 +46,7 @@ def mock_router() -> MagicMock:
 @pytest.fixture
 def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
     monkeypatch.setenv("DEV_MODE", "true")
-    monkeypatch.setenv("OBS_LOG_TARGET", "local")
+    monkeypatch.setenv("OBS_LOG_TARGET", "container")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
@@ -61,6 +61,20 @@ def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock
 def disabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
     monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBS_LOG_TARGET", "off")
+    monkeypatch.setenv("OBSERVABILITY_ENV", "test")
+
+    from main import app
+
+    with TestClient(app) as client:
+        app.state.query_router = mock_router
+        yield client
+    app.state.query_router = None
+
+
+@pytest.fixture
+def debug_events_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
+    monkeypatch.setenv("DEV_MODE", "true")
+    monkeypatch.setenv("OBS_LOG_TARGET", "container+response")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
@@ -114,13 +128,23 @@ def _assert_query_error_telemetry(
 
 class TestQueryObservability:
 
+    def test_query_response_omits_debug_observability_when_gate_disabled(self, enabled_query_client):
+        response = enabled_query_client.post(
+            "/api/query",
+            json={"query": "What is diabetes?"},
+            headers={"X-Request-ID": "req-no-debug-field", "X-API-Key": "obs-tests"},
+        )
+
+        assert response.status_code == 200
+        assert "debug_observability" not in response.json()
+
     def test_query_emits_lifecycle_event_and_metric_when_enabled(self, enabled_query_client):
         logger, stream = _capture_observability_logger()
 
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-pr2-123"},
+            headers={"X-Request-ID": "req-pr2-123", "X-API-Key": "obs-tests"},
         )
 
         assert response.status_code == 200
@@ -167,7 +191,7 @@ class TestQueryObservability:
         response = disabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-pr2-disabled"},
+            headers={"X-Request-ID": "req-pr2-disabled", "X-API-Key": "obs-tests"},
         )
 
         assert response.status_code == 200
@@ -190,7 +214,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "Context cleanup check"},
-            headers={"X-Request-ID": "req-pr2-cleanup"},
+            headers={"X-Request-ID": "req-pr2-cleanup", "X-API-Key": "obs-tests"},
         )
 
         assert response.status_code == 200
@@ -219,7 +243,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": request_id},
+            headers={"X-Request-ID": request_id, "X-API-Key": "obs-tests"},
         )
 
         assert response.status_code == 502
@@ -243,7 +267,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": request_id},
+            headers={"X-Request-ID": request_id, "X-API-Key": "obs-tests"},
         )
 
         assert response.status_code == 500
@@ -260,3 +284,77 @@ class TestQueryObservability:
         )
 
         logger.handlers.clear()
+
+    def test_query_response_includes_debug_observability_when_enabled(self, debug_events_query_client):
+        response = debug_events_query_client.post(
+            "/api/query",
+            json={"query": "What is diabetes?"},
+            headers={"X-Request-ID": "req-debug-success", "X-API-Key": "obs-tests"},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert "debug_observability" in body
+        debug_events = body["debug_observability"]
+        assert isinstance(debug_events, list)
+        assert len(debug_events) >= 2
+        assert any(e.get("event") == "orchestrator.query.request.started" for e in debug_events)
+        assert any(e.get("event") == "orchestrator.query.request.completed" for e in debug_events)
+        assert all(e.get("request_id") == "req-debug-success" for e in debug_events)
+
+    def test_query_error_response_includes_debug_observability_when_enabled(
+        self,
+        debug_events_query_client,
+        mock_router,
+    ):
+        mock_router.process = AsyncMock(side_effect=MCPServiceError("mcp unavailable"))
+
+        response = debug_events_query_client.post(
+            "/api/query",
+            json={"query": "Find patients"},
+            headers={"X-Request-ID": "req-debug-error", "X-API-Key": "obs-tests"},
+        )
+
+        assert response.status_code == 502
+        body = response.json()
+        assert "debug_observability" in body
+        debug_events = body["debug_observability"]
+        assert isinstance(debug_events, list)
+        completed = next(e for e in debug_events if e.get("event") == "orchestrator.query.request.completed")
+        assert completed["status"] == "error"
+        assert completed["error_class"] == "MCPServiceError"
+
+    def test_debug_observability_emits_truncation_marker_when_cap_exceeded(
+        self,
+        debug_events_query_client,
+        mock_router,
+    ):
+        source = Source(citation="[1]", type="rag", title="Doc", url="")
+
+        async def _many_events_process(_query, _history):
+            import main
+
+            for idx in range(main._OBS_DEBUG_EVENT_CAPTURE_LIMIT + 10):
+                main.emit_event(
+                    f"orchestrator.debug.synthetic.{idx}",
+                    fields={"stage": "synthetic", "status": "ok", "index": idx},
+                    config=main.app.state.observability_config,
+                )
+            return QueryResponse(conversation_id="", response="done", sources=[source])
+
+        mock_router.process = AsyncMock(side_effect=_many_events_process)
+
+        response = debug_events_query_client.post(
+            "/api/query",
+            json={"query": "Generate lots of events"},
+            headers={"X-Request-ID": "req-debug-cap", "X-API-Key": "obs-tests"},
+        )
+
+        assert response.status_code == 200
+        debug_events = response.json()["debug_observability"]
+        truncation = next(
+            (e for e in debug_events if e.get("event") == "orchestrator.debug.events.truncated"),
+            None,
+        )
+        assert truncation is not None
+        assert truncation["captured_event_limit"] == 200

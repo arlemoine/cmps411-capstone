@@ -12,8 +12,10 @@ import observability as obs
 @pytest.fixture(autouse=True)
 def reset_request_context():
     obs.clear_request_context()
+    obs.clear_event_capture()
     yield
     obs.clear_request_context()
+    obs.clear_event_capture()
 
 
 def _make_logger(name: str) -> tuple[logging.Logger, StringIO]:
@@ -31,7 +33,7 @@ class TestObservabilityConfig:
     def test_load_observability_config_defaults(self):
         cfg = obs.load_observability_config(env={})
 
-        assert cfg.log_target == obs.ObsLogTarget.LOCAL
+        assert cfg.log_target == obs.ObsLogTarget.CONTAINER_AND_RESPONSE
         assert cfg.enabled is True
         assert cfg.sample_rate == 1.0
         assert cfg.environment == "development"
@@ -39,15 +41,26 @@ class TestObservabilityConfig:
     def test_load_observability_config_parses_target(self):
         cfg = obs.load_observability_config(
             env={
-                "OBS_LOG_TARGET": "local+cloudwatch",
+                "OBS_LOG_TARGET": "container+cloudwatch",
                 "OBSERVABILITY_ENV": "production",
             }
         )
 
-        assert cfg.log_target == obs.ObsLogTarget.LOCAL_AND_CLOUDWATCH
+        assert cfg.log_target == obs.ObsLogTarget.CONTAINER_AND_CLOUDWATCH
         assert cfg.enabled is True
         assert cfg.sample_rate == 1.0  # Derived from environment, not env var
         assert cfg.environment == "production"
+
+    def test_load_observability_config_parses_response_target(self):
+        cfg = obs.load_observability_config(
+            env={
+                "OBS_LOG_TARGET": "container+response",
+                "OBSERVABILITY_ENV": "test",
+            }
+        )
+
+        assert cfg.log_target == obs.ObsLogTarget.CONTAINER_AND_RESPONSE
+        assert cfg.enabled is True
 
     def test_load_observability_config_parses_off_target(self):
         cfg = obs.load_observability_config(
@@ -59,7 +72,17 @@ class TestObservabilityConfig:
         assert cfg.log_target == obs.ObsLogTarget.OFF
         assert cfg.enabled is False
 
-    def test_load_observability_config_invalid_target_defaults_to_local(self):
+    def test_load_observability_config_rejects_legacy_local_alias(self):
+        cfg = obs.load_observability_config(
+            env={
+                "OBS_LOG_TARGET": "local",
+            }
+        )
+
+        assert cfg.log_target == obs.ObsLogTarget.CONTAINER_AND_RESPONSE
+        assert cfg.enabled is True
+
+    def test_load_observability_config_invalid_target_defaults_to_response_mode(self):
         cfg = obs.load_observability_config(
             env={
                 "OBS_LOG_TARGET": "not-a-target",
@@ -67,7 +90,7 @@ class TestObservabilityConfig:
             }
         )
 
-        assert cfg.log_target == obs.ObsLogTarget.LOCAL
+        assert cfg.log_target == obs.ObsLogTarget.CONTAINER_AND_RESPONSE
         assert cfg.enabled is True
 
     def test_derive_sample_rate_from_environment(self):
@@ -119,7 +142,7 @@ class TestEmitEvent:
     def test_emit_event_outputs_expected_payload(self):
         logger, stream = _make_logger("test.observability.event")
         cfg = obs.ObservabilityConfig(
-            log_target=obs.ObsLogTarget.LOCAL,
+            log_target=obs.ObsLogTarget.CONTAINER,
             sample_rate=1.0,
             environment="test",
         )
@@ -143,7 +166,7 @@ class TestEmitEvent:
 
     def test_emit_event_respects_sampling_gate(self):
         logger, stream = _make_logger("test.observability.event.sampling")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=0.25)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=0.25)
 
         obs.emit_event("sampled_event", logger=logger, config=cfg, random_value=0.9)
 
@@ -159,7 +182,7 @@ class TestEmitEvent:
 
     def test_emit_event_rejects_reserved_key_collision(self):
         logger, stream = _make_logger("test.observability.event.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_event(
@@ -178,12 +201,66 @@ class TestEmitEvent:
             )
 
 
+class TestEventCapture:
+
+    def test_event_capture_collects_emitted_payloads(self):
+        logger, _ = _make_logger("test.observability.capture")
+        cfg = obs.ObservabilityConfig(
+            log_target=obs.ObsLogTarget.CONTAINER,
+            sample_rate=1.0,
+            environment="test",
+        )
+
+        obs.set_request_context(request_id="req-cap", conversation_id="conv-cap")
+        obs.start_event_capture(max_events=5)
+        obs.emit_event(
+            "capture_event",
+            fields={"stage": "capture", "status": "ok"},
+            logger=logger,
+            config=cfg,
+        )
+
+        events = obs.get_captured_events()
+        assert len(events) == 1
+        assert events[0]["event"] == "capture_event"
+        assert events[0]["stage"] == "capture"
+        assert events[0]["request_id"] == "req-cap"
+        assert events[0]["conversation_id"] == "conv-cap"
+
+    def test_event_capture_cap_adds_truncation_marker(self):
+        logger, _ = _make_logger("test.observability.capture.truncate")
+        cfg = obs.ObservabilityConfig(
+            log_target=obs.ObsLogTarget.CONTAINER,
+            sample_rate=1.0,
+            environment="test",
+        )
+
+        obs.set_request_context(request_id="req-cap", conversation_id="conv-cap")
+        obs.start_event_capture(max_events=2)
+        obs.emit_event("event_1", logger=logger, config=cfg)
+        obs.emit_event("event_2", logger=logger, config=cfg)
+        obs.emit_event("event_3", logger=logger, config=cfg)
+        obs.emit_event("event_4", logger=logger, config=cfg)
+
+        events = obs.get_captured_events()
+        assert len(events) == 3
+        assert events[0]["event"] == "event_1"
+        assert events[1]["event"] == "event_2"
+        assert events[2]["event"] == "orchestrator.debug.events.truncated"
+        assert events[2]["captured_event_limit"] == 2
+        assert events[2]["total_events_seen"] == 3
+
+    def test_start_event_capture_rejects_invalid_cap(self):
+        with pytest.raises(ValueError, match="greater than zero"):
+            obs.start_event_capture(max_events=0)
+
+
 class TestEmitMetric:
 
     def test_emit_metric_outputs_emf_payload(self):
         logger, stream = _make_logger("test.observability.metric")
         cfg = obs.ObservabilityConfig(
-            log_target=obs.ObsLogTarget.LOCAL,
+            log_target=obs.ObsLogTarget.CONTAINER,
             sample_rate=1.0,
             environment="test",
         )
@@ -224,7 +301,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_reserved_key_in_dimensions(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -237,7 +314,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_metric_name_in_dimensions(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -250,7 +327,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_reserved_key_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -263,7 +340,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_metric_name_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -276,7 +353,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_dimension_key_in_fields(self):
         logger, stream = _make_logger("test.observability.metric.collision")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="reserved keys"):
             obs.emit_metric(
@@ -290,7 +367,7 @@ class TestEmitMetric:
 
     def test_emit_metric_rejects_non_finite_metric_value(self):
         logger, stream = _make_logger("test.observability.metric.non_finite")
-        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.LOCAL, sample_rate=1.0)
+        cfg = obs.ObservabilityConfig(log_target=obs.ObsLogTarget.CONTAINER, sample_rate=1.0)
 
         with pytest.raises(ValueError, match="must be finite"):
             obs.emit_metric("TestMetric", float("nan"), logger=logger, config=cfg)
