@@ -13,12 +13,11 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy.orm import declarative_base
 from sqlalchemy import text
 from typing import AsyncGenerator
-import structlog
 
 from core.config import settings
+from core.structured_logger import logger
 
-# Structured logging for better debugging
-logger = structlog.get_logger(__name__)
+# Use the global StructuredLogger instance for consistent JSON logging
 
 # ============================================================
 # Global Variables
@@ -57,8 +56,8 @@ async def init_db() -> None:
     """
     global engine, AsyncSessionLocal
 
-    logger.info("Initializing database connection pool",
-                database_url=settings.DATABASE_URL.split("@")[1])  # Hide password in logs
+    logger.info("db_pool_initialization_start",
+                details={"database_url_hidden": settings.DATABASE_URL.split("@")[1]})  # Hide password in logs
 
     try:
         # Create async engine with connection pooling
@@ -86,12 +85,14 @@ async def init_db() -> None:
             autoflush=False,  # Explicit flush required (control)
         )
 
-        logger.info("Database connection pool initialized successfully",
-                   pool_size=settings.DB_POOL_SIZE,
-                   max_connections=settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW)
+        logger.info("db_pool_initialized",
+                   details={
+                       "pool_size": settings.DB_POOL_SIZE,
+                       "max_connections": settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW
+                   })
 
     except Exception as e:
-        logger.error("Failed to initialize database connection pool", error=str(e))
+        logger.error("db_pool_initialization_failed", details={"error": str(e)})
         raise
 
 
@@ -109,9 +110,9 @@ async def close_db() -> None:
     global engine
 
     if engine:
-        logger.info("Closing database connection pool")
+        logger.info("db_pool_closing_start")
         await engine.dispose()
-        logger.info("Database connection pool closed successfully")
+        logger.info("db_pool_closed")
 
 
 # ============================================================
@@ -154,13 +155,13 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     # Create new session from pool
     async with AsyncSessionLocal() as session:
         try:
-            logger.debug("Database session created")
+            logger.info("db_session_created")
             yield session  # Provide session to route handler
-            logger.debug("Database session closed successfully")
+            logger.info("db_session_closed")
         except Exception as e:
             # If error occurs, rollback any pending changes
             await session.rollback()
-            logger.error("Database session error, rolling back", error=str(e))
+            logger.error("db_session_error", details={"error": str(e)})
             raise
         finally:
             # Always close session (returns connection to pool)
@@ -181,7 +182,7 @@ async def test_connection() -> bool:
         bool: True if database is reachable, False otherwise
     """
     if not engine:
-        logger.error("Cannot test connection: engine not initialized")
+        logger.error("db_connection_test_failed", details={"error": "engine not initialized"})
         return False
 
     try:
@@ -189,11 +190,11 @@ async def test_connection() -> bool:
         async with engine.begin() as conn:
             await conn.execute(text("SELECT 1"))
 
-        logger.info("Database connection test successful")
+        logger.info("db_connection_test_successful")
         return True
 
     except Exception as e:
-        logger.error("Database connection test failed", error=str(e))
+        logger.error("db_connection_test_failed", details={"error": str(e)})
         return False
 
 
