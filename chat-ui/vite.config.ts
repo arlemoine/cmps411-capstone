@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 3000,
-    allowedHosts: ['test-1.liger-gondola.ts.net'],
+    allowedHosts: ['test-1.liger-gondola.ts.net', 'healthcare-ai-dev-alb-1580078783.us-east-1.elb.amazonaws.com', 'medai.selucapstone.com'],
     watch: {
       usePolling: true,
     },
