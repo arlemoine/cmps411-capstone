@@ -1,3 +1,7 @@
+# ------------------------------------
+# Terraform & Provider Configuration
+# ------------------------------------
+
 terraform {
   required_version = ">= 1.0"
 
@@ -7,39 +11,67 @@ terraform {
       version = "~> 5.0"
     }
   }
+
+  backend "s3" {
+    bucket = "capstone-dev-terraform"
+    key    = "dev/terraform.tfstate" # This will store the state for the dev environment in a 'dev' folder within the bucket
+    region = "us-east-1" # Ensure this matches your AWS provider region
+    # No dynamodb_table for locking, as per your architect's recommendation
+  }
 }
 
 provider "aws" {
   region = var.aws_region
 }
 
-# VPC Module
-module "vpc" {
-  source = "terraform-aws-modules/vpc/aws"
-  version = "~> 5.0"
+# -----------
+# Networking
+# -----------
 
-  name = "${var.project_name}-${var.environment}-vpc"
-  cidr = "10.0.0.0/16"
-
-  azs = ["${var.aws_region}a"]
-  public_subnets = ["10.0.101.0/24", "10.0.102.0/24"]
-
-  enable_dns_hostnames = true 
-  enable_dns_support = true
-
+# Data source to get information about the existing group VPC by tags
+data "aws_vpc" "group_vpc" {
   tags = {
-    Environment = var.environment 
-    Project = var.project_name 
+    Name    = "capstone-dev-vpc"
+    Project = "HealthcareAICapstone"
   }
 }
 
-# Security Groups 
+# Data source to get all subnets in the group VPC
+data "aws_subnets" "group_vpc" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.group_vpc.id]
+  }
+}
+
+# Get details for each subnet to de-duplicate by Availability Zone for the ALB
+data "aws_subnet" "details" {
+  for_each = toset(data.aws_subnets.group_vpc.ids)
+  id       = each.value
+}
+
+locals {
+  # Group all subnet IDs by their Availability Zone.
+  # This results in a map like { "us-east-1a" = ["subnet-1", "subnet-2"], ... }
+  subnets_grouped_by_az = {
+    for s in data.aws_subnet.details : s.availability_zone => s.id...
+  }
+
+  # Create the final list for the ALB by taking just the first subnet from each AZ's group.
+  alb_subnet_ids = [
+    for az, subnet_ids in local.subnets_grouped_by_az : subnet_ids[0]
+  ]
+}
+
+# -----------------
+# Security Groups
+# -----------------
 
 # ALB Security Group - allows traffic from internet 
 resource "aws_security_group" "alb" {
   name = "${var.project_name}-${var.environment}-alb-sg"
   description = "Security group for Application Load Balancer"
-  vpc_id = module.vpc.vpc_id 
+  vpc_id = data.aws_vpc.group_vpc.id 
 
   ingress {
     from_port = 80
@@ -47,6 +79,14 @@ resource "aws_security_group" "alb" {
     protocol = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
     description = "Allow HTTP from internet"
+  }
+
+  ingress {
+    from_port = 443
+    to_port = 443
+    protocol = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "Allow HTTPS from internet"
   }
 
   egress {
@@ -67,7 +107,7 @@ resource "aws_security_group" "alb" {
 resource "aws_security_group" "ecs" {
   name = "${var.project_name}-${var.environment}-ecs-sg"
   description = "Security group for ECS tasks"
-  vpc_id = module.vpc.vpc_id 
+  vpc_id = data.aws_vpc.group_vpc.id 
 
   ingress {
     from_port = 0
@@ -95,7 +135,7 @@ resource "aws_security_group" "ecs" {
 resource "aws_security_group" "rds" {
   name = "${var.project_name}-${var.environment}-rds-sg"
   description = "Security grouop for RDS database"
-  vpc_id = module.vpc.vpc_id 
+  vpc_id = data.aws_vpc.group_vpc.id 
 
   ingress {
     from_port = 5432
@@ -110,6 +150,10 @@ resource "aws_security_group" "rds" {
     Environment = var.environment
   }
 }
+
+# --------------
+# RDS Database
+# --------------
 
 # RDS PostgreSQL Database 
 resource "aws_db_instance" "main" {
@@ -140,7 +184,7 @@ resource "aws_db_instance" "main" {
 # DB Subnet Group - tells RDS which subnets to use 
 resource "aws_db_subnet_group" "main" {
   name = "${var.project_name}-${var.environment}-db-subnet-group"
-  subnet_ids = module.vpc.public_subnets 
+  subnet_ids = data.aws_subnets.group_vpc.ids 
 
   tags = {
     Name = "${var.project_name}-${var.environment}-db-subnet-group"
@@ -148,7 +192,10 @@ resource "aws_db_subnet_group" "main" {
   }
 }
 
-# ECR Repositories for Docker Images 
+# ----------------------------------
+# ECR Repositories for Docker Images
+# ----------------------------------
+
 resource "aws_ecr_repository" "chat_ui" {
   name = "${var.project_name}/${var.environment}/chat-ui"
   image_tag_mutability = "MUTABLE"
@@ -191,7 +238,10 @@ resource "aws_ecr_repository" "mcp_server" {
   }
 }
 
-# ECS Cluster 
+# -------------
+# ECS Cluster
+# -------------
+
 resource "aws_ecs_cluster" "main" {
   name = "${var.project_name}-${var.environment}-cluster"
 
@@ -201,7 +251,10 @@ resource "aws_ecs_cluster" "main" {
   }
 }
 
-# IAM Role for ECS Task Execution 
+# ---------------------------------
+# IAM Role for ECS Task Execution
+# ---------------------------------
+
 resource "aws_iam_role" "ecs_task_execution_role" {
   name = "${var.project_name}-${var.environment}-ecs-task-execution-role"
   
@@ -224,19 +277,76 @@ resource "aws_iam_role" "ecs_task_execution_role" {
   }
 }
 
-# Attach AWS managed policy for ECS task execution 
+# Attach AWS managed policy for ECS task execution
 resource "aws_iam_role_policy_attachment" "ecs_task_execution_role_policy" {
   role = aws_iam_role.ecs_task_execution_role.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# Application Load Balancer 
+# ---------------------------------
+# IAM Role for Orchestrator Task
+# ---------------------------------
+
+resource "aws_iam_role" "orchestrator_task_role" {
+  name = "${var.project_name}-${var.environment}-orchestrator-task-role"
+  
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "ecs-tasks.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-orchestrator-task-role"
+    Environment = var.environment
+  }
+}
+
+resource "aws_iam_policy" "orchestrator_bedrock_policy" {
+  name        = "${var.project_name}-${var.environment}-orchestrator-bedrock-policy"
+  description = "IAM policy for ECS Orchestrator to access AWS Bedrock"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "bedrock:InvokeModel",
+          "bedrock:RetrieveAndGenerate",
+          "bedrock:Retrieve",
+          "bedrock:ListFoundationModels",
+          "bedrock:ListKnowledgeBases",
+          "bedrock:GetFoundationModel",
+          "bedrock:GetKnowledgeBase"
+        ],
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "orchestrator_bedrock_policy_attachment" {
+  role       = aws_iam_role.orchestrator_task_role.name
+  policy_arn = aws_iam_policy.orchestrator_bedrock_policy.arn
+}
+
+# ---------------------------
+# Application Load Balancer
+# ---------------------------
+
 resource "aws_lb" "main" {
   name = "${var.project_name}-${var.environment}-alb"
   internal = false
   load_balancer_type = "application"
   security_groups = [aws_security_group.alb.id]
-  subnets = module.vpc.public_subnets
+  subnets = local.alb_subnet_ids
 
   tags = {
     Name = "${var.project_name}-${var.environment}-alb"
@@ -244,12 +354,12 @@ resource "aws_lb" "main" {
   }
 }
 
-# Target Group for Chat UI 
+# Target Group for Chat UI
 resource "aws_lb_target_group" "chat_ui" {
   name = "${var.project_name}-${var.environment}-chat-ui-tg"
   port = 3000
   protocol = "HTTP"
-  vpc_id = module.vpc.vpc_id 
+  vpc_id = data.aws_vpc.group_vpc.id 
   target_type = "ip"
 
   health_check {
@@ -269,19 +379,26 @@ resource "aws_lb_target_group" "chat_ui" {
   }
 }
 
-# ALB Listener - routes traffic to Chat UI 
+# ALB Listener - routes traffic to Chat UI
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn 
   port = "80"
   protocol = "HTTP"
 
-  default_action {
-    type = "forward"
-    target_group_arn = aws_lb_target_group.chat_ui.arn 
-  }
+    default_action {
+      type = "redirect"
+      redirect {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
 }
 
+# -----------------------
 # CloudWatch Log Groups
+# -----------------------
+
 resource "aws_cloudwatch_log_group" "mcp_server" {
   name = "/ecs/${var.project_name}-${var.environment}/mcp-server"
   retention_in_days = 7
@@ -312,7 +429,11 @@ resource "aws_cloudwatch_log_group" "chat_ui" {
   }
 }
 
-# ECS Task Definition - MCP Server
+# ----------------------
+# ECS Task Definitions
+# ----------------------
+
+# MCP Server
 resource "aws_ecs_task_definition" "mcp_server" {
   family                   = "${var.project_name}-${var.environment}-mcp-server"
   network_mode             = "awsvpc"
@@ -358,7 +479,7 @@ resource "aws_ecs_task_definition" "mcp_server" {
   }
 }
 
-# ECS Task Definition - Orchestrator
+# Orchestrator
 resource "aws_ecs_task_definition" "orchestrator" {
   family                   = "${var.project_name}-${var.environment}-orchestrator"
   network_mode             = "awsvpc"
@@ -366,6 +487,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
   cpu                      = var.container_cpu
   memory                   = var.container_memory
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
+  task_role_arn            = aws_iam_role.orchestrator_task_role.arn # Add this line
 
   container_definitions = jsonencode([
     {
@@ -384,6 +506,18 @@ resource "aws_ecs_task_definition" "orchestrator" {
         {
           name  = "MCP_SERVER_URL"
           value = "http://mcp-server.${var.project_name}-${var.environment}.local:8000"
+        },
+        {
+          name  = "DEV_MODE"
+          value = "true"
+        },
+        {
+          name  = "BEDROCK_MODEL_ID"
+          value = "us.anthropic.claude-sonnet-4-6"
+        },
+        {
+          name  = "BEDROCK_KB_ID"
+          value = "XMHIUA8DXU"
         }
       ]
 
@@ -404,7 +538,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
   }
 }
 
-# ECS Task Definition - Chat UI
+# Chat UI
 resource "aws_ecs_task_definition" "chat_ui" {
   family                   = "${var.project_name}-${var.environment}-chat-ui"
   network_mode             = "awsvpc"
@@ -450,11 +584,15 @@ resource "aws_ecs_task_definition" "chat_ui" {
   }
 }
 
+# -------------------
+# Service Discovery
+# -------------------
+
 # Service Discovery Namespace
 resource "aws_service_discovery_private_dns_namespace" "main" {
   name        = "${var.project_name}-${var.environment}.local"
   description = "Private DNS namespace for service discovery"
-  vpc         = module.vpc.vpc_id
+  vpc         = data.aws_vpc.group_vpc.id
 }
 
 # Service Discovery Service - MCP Server
@@ -493,6 +631,10 @@ resource "aws_service_discovery_service" "orchestrator" {
   }
 }
 
+# --------------
+# ECS Services
+# --------------
+
 # ECS Service - MCP Server
 resource "aws_ecs_service" "mcp_server" {
   name            = "${var.project_name}-${var.environment}-mcp-server"
@@ -502,7 +644,7 @@ resource "aws_ecs_service" "mcp_server" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = module.vpc.public_subnets
+    subnets          = data.aws_subnets.group_vpc.ids
     security_groups  = [aws_security_group.ecs.id]
     assign_public_ip = true
   }
@@ -526,7 +668,7 @@ resource "aws_ecs_service" "orchestrator" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = module.vpc.public_subnets
+    subnets          = data.aws_subnets.group_vpc.ids
     security_groups  = [aws_security_group.ecs.id]
     assign_public_ip = true
   }
@@ -550,7 +692,7 @@ resource "aws_ecs_service" "chat_ui" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = module.vpc.public_subnets
+    subnets          = data.aws_subnets.group_vpc.ids
     security_groups  = [aws_security_group.ecs.id]
     assign_public_ip = true
   }
