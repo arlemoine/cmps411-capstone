@@ -92,7 +92,10 @@ async def init_db() -> None:
                    })
 
     except Exception as e:
-        logger.error("db_pool_initialization_failed", details={"error": str(e)})
+        logger.error(
+            "db_pool_initialization_failed",
+            details={"error_type": type(e).__name__},
+        )
         raise
 
 
@@ -155,13 +158,16 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     # Create new session from pool
     async with AsyncSessionLocal() as session:
         try:
-            logger.info("db_session_created")
+            logger.debug("db_session_created")
             yield session  # Provide session to route handler
-            logger.info("db_session_closed")
+            logger.debug("db_session_closed")
         except Exception as e:
             # If error occurs, rollback any pending changes
             await session.rollback()
-            logger.error("db_session_error", details={"error": str(e)})
+            logger.error(
+                "db_session_error",
+                details={"error_type": type(e).__name__},
+            )
             raise
         finally:
             # Always close session (returns connection to pool)
@@ -194,7 +200,10 @@ async def test_connection() -> bool:
         return True
 
     except Exception as e:
-        logger.error("db_connection_test_failed", details={"error": str(e)})
+        logger.error(
+            "db_connection_test_failed",
+            details={"error_type": type(e).__name__},
+        )
         return False
 
 

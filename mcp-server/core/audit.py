@@ -11,14 +11,86 @@ Federal law requires:
 - WHERE it was accessed from (IP address)
 
 Uses the unified StructuredLogger for consistent JSON format across services.
+
+Raw exception or internal error strings must never be written to PHI audit records.
+Use failure_category (or error_message to derive a bounded category only).
 """
 
-from datetime import datetime
 from typing import Optional
+
 from .structured_logger import logger
 
-# Use the global logger instance from structured_logger
-# This ensures consistent JSON format: timestamp, service, request_id, level, event, details
+_FAILURE_CATEGORIES = frozenset(
+    {
+        "access_denied",
+        "validation_error",
+        "not_found",
+        "rate_limited",
+        "internal_error",
+        "unknown",
+    }
+)
+
+
+def _validate_required_audit_field(name: str, value: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string for HIPAA audit logging")
+    return value.strip()
+
+
+def _normalize_failure_category(category: Optional[str]) -> Optional[str]:
+    if category is None:
+        return None
+    normalized = category.strip().lower()
+    if normalized not in _FAILURE_CATEGORIES:
+        return "unknown"
+    return normalized
+
+
+def _derive_failure_category(message: Optional[str]) -> Optional[str]:
+    """
+    Map free-form text to a bounded category for audit storage.
+
+    The original message is never persisted — only the category is logged.
+    """
+    if message is None:
+        return None
+    text = str(message).strip()
+    if not text:
+        return None
+    m = text.lower()
+    if any(
+        x in m
+        for x in (
+            "unauthorized",
+            "forbidden",
+            "permission denied",
+            "access denied",
+            "not allowed",
+        )
+    ):
+        return "access_denied"
+    if any(x in m for x in ("not found", "no such", "does not exist")):
+        return "not_found"
+    if any(x in m for x in ("invalid", "validation", "bad request", "malformed")):
+        return "validation_error"
+    if any(x in m for x in ("rate", "throttle", "too many")):
+        return "rate_limited"
+    return "internal_error"
+
+
+def _resolve_phi_failure_category(
+    success: bool,
+    failure_category: Optional[str],
+    error_message: Optional[str],
+) -> Optional[str]:
+    if success:
+        return None
+    if failure_category is not None:
+        return _normalize_failure_category(failure_category)
+    if error_message is not None:
+        return _derive_failure_category(error_message)
+    return "unknown"
 
 
 def log_phi_access(
@@ -30,7 +102,8 @@ def log_phi_access(
     user_agent: Optional[str] = None,
     success: bool = True,
     error_message: Optional[str] = None,
-    request_id: Optional[str] = None
+    failure_category: Optional[str] = None,
+    request_id: Optional[str] = None,
 ) -> None:
     """
     Log access to Protected Health Information (PHI).
@@ -45,7 +118,9 @@ def log_phi_access(
         ip_address: Where the request came from
         user_agent: Browser/client information
         success: Whether the access was successful
-        error_message: If failed, why it failed
+        error_message: If failed, optional hint — only used to derive failure_category;
+            the raw string is never written to the audit log.
+        failure_category: If failed, explicit category (preferred over error_message).
         request_id: Request ID for tracing (optional)
 
     Example:
@@ -59,19 +134,25 @@ def log_phi_access(
             request_id="abc-123-def"
         )
     """
+    uid = _validate_required_audit_field("user_id", user_id)
+    act = _validate_required_audit_field("action", action)
+    res = _validate_required_audit_field("resource", resource)
+
+    category = _resolve_phi_failure_category(success, failure_category, error_message)
+
     details = {
         "event_type": "phi_access",
-        "user_id": user_id,
-        "action": action,
-        "resource": resource,
+        "user_id": uid,
+        "action": act,
+        "resource": res,
         "patient_id": patient_id,
         "ip_address": ip_address,
         "user_agent": user_agent,
         "success": success,
-        "error_message": error_message
     }
+    if category is not None:
+        details["failure_category"] = category
 
-    # Remove None values from details
     details = {k: v for k, v in details.items() if v is not None}
 
     if success:
@@ -86,7 +167,7 @@ def log_authentication_event(
     ip_address: Optional[str] = None,
     success: bool = True,
     reason: Optional[str] = None,
-    request_id: Optional[str] = None
+    request_id: Optional[str] = None,
 ) -> None:
     """
     Log authentication-related events.
@@ -96,32 +177,39 @@ def log_authentication_event(
         event: Type of event (login, logout, token_refresh, unauthorized_access)
         ip_address: Where the request came from
         success: Whether authentication succeeded
-        reason: If failed, why (invalid_token, expired_token, etc.)
+        reason: If failed, free-form reason — only a derived failure_category is stored
         request_id: Request ID for tracing (optional)
     """
+    uid = _validate_required_audit_field("user_id", user_id)
+    evt = _validate_required_audit_field("event", event)
+
+    failure_cat: Optional[str] = None
+    if not success:
+        failure_cat = _derive_failure_category(reason) or "unknown"
+
     details = {
         "event_type": "authentication",
-        "user_id": user_id,
-        "event": event,
+        "user_id": uid,
+        "event": evt,
         "ip_address": ip_address,
         "success": success,
-        "reason": reason
     }
+    if failure_cat is not None:
+        details["failure_category"] = failure_cat
 
-    # Remove None values from details
     details = {k: v for k, v in details.items() if v is not None}
 
     if success:
         logger.info("authentication", request_id=request_id, details=details)
     else:
-        logger.warn("authentication_failed", request_id=request_id, details=details)
+        logger.error("authentication_failed", request_id=request_id, details=details)
 
 
 def log_system_event(
     event: str,
     details: dict,
     level: str = "info",
-    request_id: Optional[str] = None
+    request_id: Optional[str] = None,
 ) -> None:
     """
     Log system-level events.
@@ -129,19 +217,20 @@ def log_system_event(
     Args:
         event: Event type (startup, shutdown, error, health_check)
         details: Additional event details
-        level: Log level (debug, info, warning, error, critical)
+        level: Log level (debug, info, warning, warn, error, critical)
         request_id: Request ID for tracing (optional)
     """
-    # Add event_type to details
+    evt = _validate_required_audit_field("event", event)
     log_details = {"event_type": "system", **details}
-    
-    # Map level string to logger method
-    if level == "error":
-        logger.error(event, request_id=request_id, details=log_details)
-    elif level == "warn" or level == "warning":
-        logger.warn(event, request_id=request_id, details=log_details)
-    elif level == "debug":
-        # StructuredLogger doesn't have debug, use info instead
-        logger.info(event, request_id=request_id, details=log_details)
-    else:  # info, critical, etc.
-        logger.info(event, request_id=request_id, details=log_details)
+
+    level_lower = level.lower()
+    if level_lower == "critical":
+        logger.critical(evt, request_id=request_id, details=log_details)
+    elif level_lower in ("error",):
+        logger.error(evt, request_id=request_id, details=log_details)
+    elif level_lower in ("warn", "warning"):
+        logger.warn(evt, request_id=request_id, details=log_details)
+    elif level_lower == "debug":
+        logger.debug(evt, request_id=request_id, details=log_details)
+    else:
+        logger.info(evt, request_id=request_id, details=log_details)

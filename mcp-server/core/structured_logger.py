@@ -18,23 +18,35 @@ Optional: duration_ms, details
 Use request IDs to trace queries across the entire system.
 """
 
-import logging
 import json
-from datetime import datetime
-from typing import Optional, Dict, Any
-import uuid
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
 
 class StructuredLogger:
+    _LEVEL_TO_LOGGING = {
+        "DEBUG": logging.DEBUG,
+        "INFO": logging.INFO,
+        "WARN": logging.WARNING,
+        "WARNING": logging.WARNING,
+        "ERROR": logging.ERROR,
+        "CRITICAL": logging.CRITICAL,
+    }
+
     def __init__(self, service_name: str):
         self.service_name = service_name
         self.logger = logging.getLogger(service_name)
+        # INFO default: DEBUG events (e.g. per-request DB session traces) stay off unless level is raised.
         self.logger.setLevel(logging.INFO)
 
-        # Console handler with simple format (Docker captures this)
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        self.logger.addHandler(handler)
+        # Avoid duplicate handlers if StructuredLogger is constructed more than once
+        # for the same logger name (e.g. tests, reloads).
+        if not self.logger.handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            self.logger.addHandler(handler)
+            self.logger.propagate = False
 
     def log(
         self,
@@ -46,10 +58,10 @@ class StructuredLogger:
     ):
         """Log structured JSON message"""
         log_entry = {
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "service": self.service_name,
             "request_id": request_id or "unknown",
-            "level": level,
+            "level": level.upper(),
             "event": event,
         }
 
@@ -60,13 +72,17 @@ class StructuredLogger:
             log_entry["details"] = details
 
         log_message = json.dumps(log_entry)
+        numeric = self._LEVEL_TO_LOGGING.get(level.upper(), logging.INFO)
+        self.logger.log(numeric, log_message)
 
-        if level == "ERROR":
-            self.logger.error(log_message)
-        elif level == "WARN":
-            self.logger.warning(log_message)
-        else:
-            self.logger.info(log_message)
+    def debug(
+        self,
+        event: str,
+        request_id: Optional[str] = None,
+        duration_ms: Optional[float] = None,
+        details: Optional[Dict] = None,
+    ):
+        self.log("DEBUG", event, request_id, duration_ms, details)
 
     def info(
         self,
@@ -77,6 +93,15 @@ class StructuredLogger:
     ):
         self.log("INFO", event, request_id, duration_ms, details)
 
+    def warn(
+        self,
+        event: str,
+        request_id: Optional[str] = None,
+        duration_ms: Optional[float] = None,
+        details: Optional[Dict] = None,
+    ):
+        self.log("WARN", event, request_id, duration_ms, details)
+
     def error(
         self,
         event: str,
@@ -86,14 +111,14 @@ class StructuredLogger:
     ):
         self.log("ERROR", event, request_id, duration_ms, details)
 
-    def warn(
+    def critical(
         self,
         event: str,
         request_id: Optional[str] = None,
         duration_ms: Optional[float] = None,
         details: Optional[Dict] = None,
     ):
-        self.log("WARN", event, request_id, duration_ms, details)
+        self.log("CRITICAL", event, request_id, duration_ms, details)
 
 
 # Global logger instance for the MCP server

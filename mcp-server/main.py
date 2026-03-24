@@ -159,11 +159,10 @@ async def get_tools_metadata():
                         if metadata and 'name' in metadata:
                             tools_metadata[metadata['name']] = metadata
                 except Exception as e:
-                    log_system_event(
-                        "metadata_load_error",
-                        {"tool": tool_dir.name, "error": str(e)},
-                        level="error"
-                    )
+                    details = {"tool": tool_dir.name, "error_type": type(e).__name__}
+                    if settings.ENVIRONMENT == "development":
+                        details["error"] = str(e)
+                    log_system_event("metadata_load_error", details, level="error")
 
     return tools_metadata
 
@@ -208,15 +207,14 @@ async def global_exception_handler(request: Request, exc: Exception):
 
     Logs errors and returns consistent error responses.
     """
-    log_system_event(
-        "unhandled_error",
-        {
-            "path": str(request.url),
-            "method": request.method,
-            "error": str(exc)
-        },
-        level="error"
-    )
+    details = {
+        "path": str(request.url),
+        "method": request.method,
+        "error_type": type(exc).__name__,
+    }
+    if settings.ENVIRONMENT == "development":
+        details["error"] = str(exc)
+    log_system_event("unhandled_error", details, level="error")
 
     return JSONResponse(
         status_code=500,
