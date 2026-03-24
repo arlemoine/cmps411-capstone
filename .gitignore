@@ -10,6 +10,7 @@ infra/docker/.env
 
 # Temporary files (per project guidelines)
 temp_*
+temp-msg.txt
 seed-data-and-init/
 
 # Personal context files (each developer maintains their own)

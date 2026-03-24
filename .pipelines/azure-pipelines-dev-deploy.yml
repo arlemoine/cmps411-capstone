@@ -1,0 +1,196 @@
+# Azure DevOps Pipeline for Dev Environment Deployment
+
+trigger:
+  branches:
+    include:
+      - dev # Trigger on pushes to the 'dev' branch
+
+variables:
+  # AWS Configuration
+  AWS_REGION: 'us-east-1'
+  AWS_ACCOUNT_ID: '387197481800' # Your AWS Account ID
+  ECS_CLUSTER_NAME: 'healthcare-ai-dev-cluster' # Name of your ECS cluster
+
+  # ECR Repository URLs (from Terraform outputs)
+  ECR_CHAT_UI: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/dev/chat-ui'
+  ECR_ORCHESTRATOR: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/dev/llm-orchestrator'
+  ECR_MCP_SERVER: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/dev/mcp-server'
+
+  # Service Names (from Terraform)
+  SERVICE_CHAT_UI: 'healthcare-ai-dev-chat-ui'
+  SERVICE_ORCHESTRATOR: 'healthcare-ai-dev-orchestrator'
+  SERVICE_MCP_SERVER: 'healthcare-ai-dev-mcp-server'
+
+  # Terraform Directory
+  TF_WORKING_DIR: 'CMPS411/infra/terraform'
+
+stages:
+- stage: TerraformApply
+  displayName: 'Apply Infrastructure Changes'
+  jobs:
+  - job: Terraform
+    displayName: 'Terraform Plan & Apply'
+    pool:
+      vmImage: 'ubuntu-latest' # Or a self-hosted agent with Terraform and AWS CLI installed
+
+    steps:
+    - task: TerraformInstaller@0
+      displayName: 'Install Terraform'
+      inputs:
+        terraformVersion: 'latest' # Ensure compatibility with your .tf files
+
+    - task: AwsV2Task@1
+      displayName: 'AWS CLI Login'
+      inputs:
+        awsCommand: 'configure'
+        awsSubCommand: 'set'
+        awsCommandParameters: 'aws_access_key_id $(AWS_ACCESS_KEY_ID)'
+        awsCredentialProvider: 'serviceEndpoint' # Use AWS Service Connection
+        awsServiceConnections: 'AWS-Service-Connection' # Name of your AWS Service Connection in Azure DevOps
+
+    - task: AwsV2Task@1
+      displayName: 'AWS CLI Set Secret Access Key'
+      inputs:
+        awsCommand: 'configure'
+        awsSubCommand: 'set'
+        awsCommandParameters: 'aws_secret_access_key $(AWS_SECRET_ACCESS_KEY)'
+        awsCredentialProvider: 'serviceEndpoint'
+        awsServiceConnections: 'AWS-Service-Connection'
+
+    - task: Bash@3
+      displayName: 'Set AWS Region for CLI'
+      inputs:
+        script: |
+          aws configure set region $(AWS_REGION)
+
+    - script: |
+        echo "##[group]Terraform Init"
+        terraform init -backend-config="bucket=capstone-dev-terraform" -backend-config="key=dev/terraform.tfstate" -backend-config="region=$(AWS_REGION)"
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Terraform Init'
+
+    - script: |
+        echo "##[group]Terraform Plan"
+        terraform plan -out=tfplan
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Terraform Plan'
+
+    - script: |
+        echo "##[group]Terraform Apply"
+        terraform apply -auto-approve tfplan
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Terraform Apply'
+
+- stage: BuildAndDeployApplications
+  displayName: 'Build and Deploy Application Containers'
+  jobs:
+  - job: ChatUI
+    displayName: 'Chat UI'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - task: ECRLogin@1
+      displayName: 'ECR Login'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection' # Name of your AWS Service Connection
+        awsRegion: '$(AWS_REGION)'
+
+    - script: |
+        echo "##[group]Build Chat UI Image"
+        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) CMPS411/chat-ui/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push Chat UI Image to ECR"
+        docker push $(ECR_CHAT_UI):$(Build.BuildId)
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - task: AmazonECSDeployV1@1
+      displayName: 'Update ECS Service'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection'
+        awsRegion: '$(AWS_REGION)'
+        forceNewDeployment: true
+        serviceName: '$(SERVICE_CHAT_UI)'
+        clusterName: '$(ECS_CLUSTER_NAME)'
+        taskDefinitionSource: 'auto'
+        imageSource: 'ecr' # Indicate that the image is in ECR
+        imageTag: '$(Build.BuildId)' # Use the same tag for the new image
+
+  - job: Orchestrator
+    displayName: 'LLM Orchestrator'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - task: ECRLogin@1
+      displayName: 'ECR Login'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection'
+        awsRegion: '$(AWS_REGION)'
+
+    - script: |
+        echo "##[group]Build Orchestrator Image"
+        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) CMPS411/llm-orchestrator/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push Orchestrator Image to ECR"
+        docker push $(ECR_ORCHESTRATOR):$(Build.BuildId)
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - task: AmazonECSDeployV1@1
+      displayName: 'Update ECS Service'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection'
+        awsRegion: '$(AWS_REGION)'
+        forceNewDeployment: true
+        serviceName: '$(SERVICE_ORCHESTRATOR)'
+        clusterName: '$(ECS_CLUSTER_NAME)'
+        taskDefinitionSource: 'auto'
+        imageSource: 'ecr'
+        imageTag: '$(Build.BuildId)'
+
+  - job: MCPServer
+    displayName: 'MCP Server'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - task: ECRLogin@1
+      displayName: 'ECR Login'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection'
+        awsRegion: '$(AWS_REGION)'
+
+    - script: |
+        echo "##[group]Build MCP Server Image"
+        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) CMPS411/mcp-server/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push MCP Server Image to ECR"
+        docker push $(ECR_MCP_SERVER):$(Build.BuildId)
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - task: AmazonECSDeployV1@1
+      displayName: 'Update ECS Service'
+      inputs:
+        awsCredentials: 'AWS-Service-Connection'
+        awsRegion: '$(AWS_REGION)'
+        forceNewDeployment: true
+        serviceName: '$(SERVICE_MCP_SERVER)'
+        clusterName: '$(ECS_CLUSTER_NAME)'
+        taskDefinitionSource: 'auto'
+        imageSource: 'ecr'
+        imageTag: '$(Build.BuildId)'
