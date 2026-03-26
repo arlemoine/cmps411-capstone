@@ -1,14 +1,37 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import { sendQuery, Source } from './services/orchestrator'
-import logo from './assets/medai-dark-logo.png'
 import Markdown from 'react-markdown'
+import logoDark from "./assets/medai-dark-logo.svg"
+import logoLight from "./assets/medai-light-logo.svg"
 import remarkGfm from 'remark-gfm'
 
 interface Message {
   text: string;
   sender: 'user' | 'ai';
   sources?: Source[];
+}
+
+//Used for changing img url for the logo depending on the user's system color mode
+function getSystemTheme() {
+  const getTheme = () =>
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+
+  const [theme, setTheme] = useState(getTheme);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const listener = () => setTheme(media.matches ? "dark" : "light");
+
+    media.addEventListener("change", listener);
+
+    return () => media.removeEventListener("change", listener);
+  }, []);
+
+  return theme;
 }
 
 function App() {
@@ -22,6 +45,8 @@ function App() {
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
+  const theme = getSystemTheme();
+  const logo = theme === "dark" ? logoDark : logoLight;
 
   const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
 
