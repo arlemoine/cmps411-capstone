@@ -66,11 +66,30 @@ docker compose logs llm-orchestrator
 docker compose logs chat-ui
 ```
 
-**4. Verify database connection:**
+### Database Setup and Verification
+
+This section provides instructions for resetting and verifying the local PostgreSQL database.
+
+#### Resetting the Database
+
+To wipe all data and reinitialize, useful after schema changes or to start with fresh data:
+
 ```bash
-# Check MCP server can connect to database
-docker compose logs mcp-server | grep -i database
-# Should see successful connection message, no errors
+cd infra/docker
+docker compose down -v  # Remove volumes
+docker compose up       # Recreate with fresh data
+```
+
+#### Verifying Database Setup
+
+Connect to the database and check if the expected seed data has loaded. From the `infra/docker` directory:
+
+```bash
+docker exec capstone-database psql -U dev -d healthcare -c "SELECT COUNT(*) FROM patients;"
+# Should return: 999
+
+docker exec capstone-database psql -U dev -d healthcare -c "SELECT COUNT(*) FROM military_service;"
+# Should return: 999
 ```
 
 **Everything works checklist:**
@@ -90,42 +109,20 @@ User → Chat UI → LLM Orchestrator → RAG (Bedrock KB)
                    MCP Server → Database (PostgreSQL)
 ```
 
-- **Chat UI**: React frontend for user queries
-- **LLM Orchestrator**: Routes queries to RAG or MCP, calls AWS Bedrock
-- **MCP Server**: Safe database query tools
-- **Database**: PostgreSQL (local container for dev, RDS for production)
-- **RAG Pipeline**: Document ingestion to AWS Bedrock Knowledge Base
-
-All components run in Docker containers locally and deploy to AWS ECS in production.
+For a detailed understanding of the system's architecture, refer to the [Infrastructure Overview](infrastructure.md) and [Tech Stack Concepts](../extra/tech_stack_concepts.md) documents.
 
 ## Environment Variables
 
-Create `.env` files in each component directory (do not commit these):
+Environment variables are managed using `.env` files. **These files should never be committed to version control.**
 
-### MCP Server (.env)
-```bash
-# Local development - connects to database container
-DATABASE_URL=postgresql://dev:devpass@database:5432/healthcare
-
-# Production - uses AWS Secrets Manager (configured by Infra)
-AWS_REGION=us-east-1
-DATABASE_SECRET_NAME=healthcare/rds/credentials
-```
-
-### LLM Orchestrator (.env)
-```bash
-API_KEY=dev-secret-key          # Required for auth (any string works in local dev)
-DEV_MODE=true                   # Set true to bypass auth entirely (local dev only)
-AWS_REGION=us-east-1
-BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-6  # Cross-region prefix required
-BEDROCK_KB_ID=<your-kb-id>
-MCP_SERVER_URL=http://mcp-server:8000
-```
-
-### Chat UI (.env)
-```bash
-VITE_API_URL=http://localhost:8080
-```
+1.  **Copy the example file**: Navigate to `infra/docker/` and copy `.env.example` to `.env`:
+    ```bash
+    cd infra/docker/
+    cp .env.example .env
+    ```
+2.  **Update `.env`**: Edit the newly created `.env` file with your specific configurations.
+    *   For `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, use credentials provided by the Infra lead.
+    *   For component-specific variables (e.g., `API_KEY` for Orchestrator, `DATABASE_URL` for MCP Server, `VITE_API_URL` for Chat UI), refer to each component's `README.md` for details and examples.
 
 ## Development Workflow
 
@@ -134,14 +131,12 @@ VITE_API_URL=http://localhost:8080
 3. **Stop services**: `docker compose down`
 4. **Restart specific service**: `docker compose restart <service-name>`
 
-## Component-Specific Setup
+## Component-Specific Details
 
-For detailed setup instructions for your component, see:
-- [Chat UI](components/chat_ui.md)
-- [LLM Orchestrator](components/llm_orchestrator.md)
-- [MCP Server](components/mcp_server.md)
-- [RAG Pipeline](components/rag_pipeline.md)
-- [Infrastructure](components/infra.md)
+For detailed information on each component's setup, environment variables, and development specifics, refer to their respective README files:
+- [Chat UI README](../../chat-ui/README.md)
+- [LLM Orchestrator README](../../llm-orchestrator/README.md)
+- [MCP Server README](../../mcp-server/README.md)
 
 ## Common Issues
 
@@ -151,15 +146,17 @@ For detailed setup instructions for your component, see:
 
 **Database connection fails**
 - Verify AWS credentials are configured
-- Check DATABASE_SECRET_NAME matches AWS Secrets Manager
+- Check `DATABASE_SECRET_NAME` matches AWS Secrets Manager
 - Contact Infra lead for credentials
 
 **Code changes not reflecting**
-- Verify volume mounts in docker-compose.yml
+- Verify volume mounts in `docker-compose.yml`
 - Some changes require restart: `docker compose restart <service>`
 
 ## Next Steps
 
-1. Read your component's documentation in `docs/components/`
-2. Check `docs/tools/docker.md` for Docker command reference
-3. Review `docs/extra/tech_stack_concepts.md` for architecture concepts
+1.  Explore the [main `README.md`](../../README.md) for a project overview.
+2.  Review specific component details in their respective `README.md` files (see above).
+3.  Check the [Docker Reference](../tools/docker.md) for detailed Docker commands and workflow.
+4.  Review [Architecture Concepts](../extra/tech_stack_concepts.md) for a deeper understanding of the project's technical foundation.
+
