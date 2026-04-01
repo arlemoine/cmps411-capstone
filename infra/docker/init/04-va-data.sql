@@ -1,3 +1,7 @@
+-- Connect to patient_data database
+\c patient_data
+
+
 -- VA Data for Healthcare AI Capstone
 -- Generated: 2026-03-04 16:27:04
 -- Total patients: 999
