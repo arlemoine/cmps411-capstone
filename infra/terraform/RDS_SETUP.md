@@ -8,9 +8,30 @@ The application uses two PostgreSQL databases:
 
 Local Docker automatically creates both databases via `init/00-create-databases.sql`. 
 
-**RDS requires manual database creation** - AWS RDS only creates the initial database specified in Terraform (`postgres`). The two application databases must be created manually after RDS provisioning.
+**RDS initialization is now AUTOMATIC** via `rds-provision.tf`. When you run `terraform apply`, Terraform will:
+1. Create the RDS instance
+2. Wait for it to be ready
+3. Automatically create `patient_data` and `user_data` databases
+4. Load all schemas and seed data
 
-## One-Time RDS Setup
+**Requirements:** You must have `psql` installed locally for the provisioner to work.
+
+## Automatic RDS Setup (Default)
+
+### Prerequisites
+
+Install PostgreSQL client tools (for `psql` command):
+
+```bash
+# Fedora
+sudo dnf install postgresql
+
+# Ubuntu/Debian
+sudo apt install postgresql-client
+
+# macOS
+brew install postgresql
+```
 
 ### Step 1: Apply Terraform
 
@@ -19,10 +40,34 @@ cd infra/terraform
 terraform apply
 ```
 
-This creates:
-- RDS PostgreSQL instance with initial database `postgres`
-- Cognito user pool and client
-- ECS task definitions with correct database URLs
+Terraform will automatically:
+1. Create RDS PostgreSQL instance
+2. Create Cognito user pool and client
+3. Wait 30 seconds for RDS to be ready
+4. Create `patient_data` database
+5. Create `user_data` database
+6. Load patient schema (`01-schema-patients.sql`)
+7. Load patient seed data (`02-seed-patients.sql` - 999 patients)
+8. Load user schema (`03-schema-users.sql`)
+
+**Note:** The seed data load may take 30-60 seconds due to 999 patient records.
+
+### Step 2: Verify
+
+```bash
+# Check output
+terraform output rds_initialization_status
+
+# Connect and verify databases
+terraform output rds_endpoint
+psql -h <ENDPOINT> -U dbadmin -d postgres -c "\l"
+```
+
+You should see `patient_data` and `user_data` in the database list.
+
+## Manual RDS Setup (Fallback)
+
+If automatic provisioning fails or you need to re-run initialization:
 
 ### Step 2: Get RDS Endpoint
 
@@ -83,7 +128,7 @@ psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
 \i ../../docker/init/03-schema-users.sql
 ```
 
-### Step 7: Verify
+### Manual Step 7: Verify
 
 ```bash
 # List databases
@@ -96,6 +141,44 @@ psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
 # - postgres (default)
 # - patient_data (clinical data)
 # - user_data (app users)
+```
+
+## Troubleshooting Automatic Provisioning
+
+### Provisioner fails with "psql: command not found"
+
+**Issue:** PostgreSQL client not installed
+
+**Solution:** Install psql (see Prerequisites above)
+
+### Provisioner fails with "connection refused"
+
+**Issue:** RDS not ready yet or security group blocks connection
+
+**Solutions:**
+1. Increase sleep time in `rds-provision.tf` (change `sleep 30` to `sleep 60`)
+2. Check security group allows your IP
+3. Run manual setup as fallback
+
+### Provisioner fails with "database already exists"
+
+**Issue:** Databases were already created (rerunning terraform)
+
+**Solution:** This is expected and safe. The `|| echo` in the script prevents errors.
+
+### Want to skip automatic provisioning?
+
+**Solution:** Comment out or remove `rds-provision.tf` file, then use manual setup.
+
+### Need to re-run initialization?
+
+**Solution:**
+```bash
+# Taint the resource to force re-run
+terraform taint terraform_data.rds_init
+
+# Apply again
+terraform apply
 ```
 
 ## Connection Strings
