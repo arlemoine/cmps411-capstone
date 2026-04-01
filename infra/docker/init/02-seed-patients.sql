@@ -1,5 +1,9 @@
 -- Generated synthetic clinical data
 -- Generated at: 2026-01-21T10:44:12.651559
+-- Database: patient_data
+
+-- Connect to patient_data database
+\c patient_data
 
 -- Patients
 INSERT INTO patients (id, mrn, first_name, last_name, date_of_birth, gender, address_line1, address_city, address_state, address_zip, phone, email, emergency_contact_name, emergency_contact_phone) VALUES ('d24eee93-a902-41bf-8ea6-92b711657474', 'MRN334053', 'Mark', 'Johnson', '2003-09-24', 'Male', '32181 Johnson Course Apt. 389', 'New Jamesside', 'MS', '55488', '479.540.2654', 'curtis61@example.com', 'Lindsey Roman', '001-278-516-1849x5931');

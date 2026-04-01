@@ -1,5 +1,9 @@
--- Healthcare AI Capstone - Database Schema
+-- Healthcare AI Capstone - Patient Data Database Schema
 -- This script creates the clinical data tables for MCP tools
+-- Database: patient_data
+
+-- Connect to patient_data database
+\c patient_data
 
 -- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
