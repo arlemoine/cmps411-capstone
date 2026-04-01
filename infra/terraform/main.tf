@@ -458,7 +458,7 @@ resource "aws_ecs_task_definition" "mcp_server" {
       environment = [
         {
           name  = "DATABASE_URL"
-          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/${var.db_name}"
+          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/patient_data"
         }
       ]
 
@@ -506,6 +506,22 @@ resource "aws_ecs_task_definition" "orchestrator" {
         {
           name  = "MCP_SERVER_URL"
           value = "http://mcp-server.${var.project_name}-${var.environment}.local:8000"
+        },
+        {
+          name  = "USER_DB_URL"
+          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/user_data"
+        },
+        {
+          name  = "COGNITO_REGION"
+          value = var.aws_region
+        },
+        {
+          name  = "COGNITO_USER_POOL_ID"
+          value = aws_cognito_user_pool.dev_user_pool.id
+        },
+        {
+          name  = "COGNITO_CLIENT_ID"
+          value = aws_cognito_user_pool_client.dev_chat_ui_client.id
         },
         {
           name  = "DEV_MODE"

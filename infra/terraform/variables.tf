@@ -17,9 +17,9 @@ variable "project_name" {
 }
 
 variable "db_name" {
-  description = "Database name"
+  description = "Initial database name for RDS (postgres default, app creates patient_data and user_data)"
   type = string
-  default = "healthcare"
+  default = "postgres"
 }
 
 variable "db_username" {
