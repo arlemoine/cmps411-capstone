@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # ============================================================
     DATABASE_URL: str  # Required - no default
     # Format: postgresql+asyncpg://user:password@host:port/database
-    # Example: postgresql+asyncpg://dev:devpass@localhost:5432/healthcare
+    # Example: postgresql+asyncpg://dev:devpass@localhost:5432/patient_data
 
     DB_POOL_SIZE: int = 10
     # Number of database connections to keep open

@@ -46,6 +46,25 @@ infra/
 | mcp-server | 8000 | MCP server with database query tools |
 | llm-orchestrator | 8080 | Query routing and Bedrock integration |
 | chat-ui | 3000 | Frontend React application |
+| postgres | 5432 | PostgreSQL database (clinical + user data) |
+
+### Database Architecture
+
+**Two databases run in the same PostgreSQL instance:**
+
+**patient_data** (Clinical Data)
+- Patient records, diagnoses, medications, lab results, etc.
+- Accessed via MCP server tools
+- Schema: `infra/docker/init/01-schema-patients.sql`
+- Seed data: `infra/docker/init/02-seed-patients.sql`
+
+**user_data** (Application User Data)
+- User accounts, preferences, chat history, bookmarks
+- Uses identity mapping pattern for Cognito integration
+- Schema: `infra/docker/init/03-schema-users.sql`
+- Architecture: See [Authentication Architecture](../concepts/authentication.md)
+
+**Key architectural decision:** The `user_data` database uses a two-table identity mapping pattern (`users` + `user_identities`) that decouples internal user IDs from Cognito's `sub` attribute. This allows Cognito pool resets, provider switching, and account merging without losing user data. Email is the stable identifier across systems.
 
 ### Environment Variables
 
@@ -81,6 +100,48 @@ For instructions on how to **test dependencies locally** before requesting, refe
 - **VPC:** Network isolation
 - **IAM:** Permissions and roles
 - **Secrets Manager:** Database credentials
+
+### Cognito User Management
+
+**Setting user passwords via AWS CLI:**
+
+After creating users in Terraform, you must set their passwords manually (Terraform cannot set passwords for security reasons).
+
+**Set a permanent password:**
+```bash
+aws cognito-idp admin-set-user-password \
+  --user-pool-id <USER_POOL_ID> \
+  --username <USERNAME> \
+  --password "<SecurePassword123!>" \
+  --permanent
+```
+
+**Force password change on next login:**
+```bash
+aws cognito-idp admin-set-user-password \
+  --user-pool-id <USER_POOL_ID> \
+  --username <USERNAME> \
+  --password "<TemporaryPassword123!>"
+```
+
+**Get current user pool ID:**
+```bash
+cd infra/terraform
+terraform output cognito_user_pool_id
+```
+
+**List all users in the pool:**
+```bash
+aws cognito-idp list-users \
+  --user-pool-id <USER_POOL_ID>
+```
+
+**Delete a user:**
+```bash
+aws cognito-idp admin-delete-user \
+  --user-pool-id <USER_POOL_ID> \
+  --username <USERNAME>
+```
 
 ### CI/CD Pipeline (Planned)
 
@@ -127,3 +188,13 @@ A: Push to `main` → CI/CD builds → Deploys to ECS. Fully automated (once set
 
 **Q: Where are production logs?**
 A: AWS CloudWatch. Infra lead provides access.
+
+**Q: How do I set up Cognito user passwords?**
+A: See the "Cognito User Management" section above. Passwords must be set via AWS CLI after Terraform creates the users.
+
+**Q: How does user authentication work with Cognito?**
+A: See [Authentication Architecture](../concepts/authentication.md) for the full design. Key points:
+- Your database is the source of truth, not Cognito
+- Cognito `sub` is mapped to internal user IDs via `user_identities` table
+- Email is the stable identifier across systems
+- Architecture supports Cognito resets and provider switching

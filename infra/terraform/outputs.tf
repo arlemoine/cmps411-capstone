@@ -27,4 +27,25 @@ output "rds_endpoint" {
   sensitive = true
 }
 
+# Cognito Outputs
+output "cognito_user_pool_id" {
+  description = "The ID of the Cognito User Pool"
+  value       = aws_cognito_user_pool.dev_user_pool.id
+}
+
+output "cognito_client_id" {
+  description = "The ID of the Cognito App Client"
+  value       = aws_cognito_user_pool_client.dev_chat_ui_client.id
+}
+
+output "cognito_domain" {
+  description = "The Cognito hosted UI domain"
+  value       = aws_cognito_user_pool_domain.main.domain
+}
+
+output "cognito_hosted_ui_url" {
+  description = "The Cognito hosted UI login URL"
+  value       = "https://${aws_cognito_user_pool_domain.main.domain}.auth.us-east-1.amazoncognito.com/login?client_id=${aws_cognito_user_pool_client.dev_chat_ui_client.id}&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000"
+}
+
 
