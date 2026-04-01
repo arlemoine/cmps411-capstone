@@ -1,4 +1,4 @@
-## RDS Database Setup for Dual-Database Architecture
+# RDS Database Setup for CI/CD Pipelines
 
 ## Overview
 
@@ -6,21 +6,34 @@ The application uses two PostgreSQL databases:
 - **patient_data**: Clinical patient records (accessed by MCP server)
 - **user_data**: Application users and chat history (accessed by orchestrator)
 
-Local Docker automatically creates both databases via `init/00-create-databases.sql`. 
+**Important for CI/CD:** Database initialization is a **one-time manual step** performed outside the Terraform automation pipeline. This is intentional because:
 
-**RDS initialization is now AUTOMATIC** via `rds-provision.tf`. When you run `terraform apply`, Terraform will:
-1. Create the RDS instance
-2. Wait for it to be ready
-3. Automatically create `patient_data` and `user_data` databases
-4. Load all schemas and seed data
+1. RDS instances are rarely destroyed/recreated (persistent infrastructure)
+2. Automated provisioners from CI/CD agents have security/networking challenges
+3. Database initialization is a one-time setup, not part of regular deployments
+4. Manual execution provides visibility and control over data loading
 
-**Requirements:** You must have `psql` installed locally for the provisioner to work.
+## Setup Flow
 
-## Automatic RDS Setup (Default)
+```
+Pipeline Run #1:
+  terraform apply → Creates RDS (empty)
+  Pipeline pauses
+  ↓
+Manual Step (one-time):
+  Developer runs initialization → Loads schemas/data
+  ↓
+Pipeline Run #2+:
+  terraform apply → Updates infrastructure (RDS already initialized)
+```
+
+## One-Time Initialization (Per Environment)
+
+Run this **once** after the first `terraform apply` that creates a new RDS instance.
 
 ### Prerequisites
 
-Install PostgreSQL client tools (for `psql` command):
+Install PostgreSQL client tools:
 
 ```bash
 # Fedora
@@ -31,63 +44,45 @@ sudo apt install postgresql-client
 
 # macOS
 brew install postgresql
+
+# Windows (WSL)
+sudo apt install postgresql-client
 ```
 
-### Step 1: Apply Terraform
+### Step 1: Get RDS Endpoint
+
+After Terraform creates RDS:
 
 ```bash
 cd infra/terraform
-terraform apply
-```
-
-Terraform will automatically:
-1. Create RDS PostgreSQL instance
-2. Create Cognito user pool and client
-3. Wait 30 seconds for RDS to be ready
-4. Create `patient_data` database
-5. Create `user_data` database
-6. Load patient schema (`01-schema-patients.sql`)
-7. Load patient seed data (`02-seed-patients.sql` - 999 patients)
-8. Load user schema (`03-schema-users.sql`)
-
-**Note:** The seed data load may take 30-60 seconds due to 999 patient records.
-
-### Step 2: Verify
-
-```bash
-# Check output
-terraform output rds_initialization_status
-
-# Connect and verify databases
-terraform output rds_endpoint
-psql -h <ENDPOINT> -U dbadmin -d postgres -c "\l"
-```
-
-You should see `patient_data` and `user_data` in the database list.
-
-## Manual RDS Setup (Fallback)
-
-If automatic provisioning fails or you need to re-run initialization:
-
-### Step 2: Get RDS Endpoint
-
-```bash
 terraform output rds_endpoint
 # Output: healthcare-ai-dev-db.xxxxx.us-east-1.rds.amazonaws.com:5432
 ```
 
+### Step 2: Verify Network Access
+
+Your IP must be whitelisted to access RDS:
+
+```bash
+# Get your public IP
+curl ifconfig.me
+
+# Add to security group (if needed)
+# AWS Console → EC2 → Security Groups → healthcare-ai-dev-rds-sg
+# Add inbound rule: PostgreSQL (5432) from YOUR_IP/32
+```
+
+**Note:** For CI/CD agents, this is why we DON'T automate - agent IPs vary and shouldn't have direct RDS access.
+
 ### Step 3: Connect to RDS
 
 ```bash
-# Install psql if not available
-# Fedora: sudo dnf install postgresql
+# Extract hostname (remove :5432 port)
+export RDS_HOST=$(terraform output -raw rds_endpoint | cut -d: -f1)
 
-# Connect using master credentials
-psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
-     -U dbadmin \
-     -d postgres
-
-# Enter password when prompted (set in terraform.tfvars)
+# Connect to default postgres database
+psql -h $RDS_HOST -U dbadmin -d postgres
+# Enter password when prompted (from terraform.tfvars)
 ```
 
 ### Step 4: Create Databases
@@ -95,93 +90,198 @@ psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
 From the psql prompt:
 
 ```sql
--- Run the init script
-\i rds-init.sql
+-- Create patient_data database
+CREATE DATABASE patient_data
+  WITH
+  OWNER = dbadmin
+  ENCODING = 'UTF8'
+  TEMPLATE = template0;
 
--- Or manually:
-CREATE DATABASE patient_data;
-CREATE DATABASE user_data;
+-- Create user_data database
+CREATE DATABASE user_data
+  WITH
+  OWNER = dbadmin
+  ENCODING = 'UTF8'
+  TEMPLATE = template0;
+
+-- List databases to verify
+\l
+
+-- Exit
+\q
 ```
 
-### Step 5: Initialize patient_data Schema
+### Step 5: Load patient_data Schema and Seed Data
 
 ```bash
-# Connect to patient_data
-psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
-     -U dbadmin \
-     -d patient_data
+# Navigate to terraform directory
+cd infra/terraform
 
-# From psql, run schema and seed
-\i ../../docker/init/01-schema-patients.sql
-\i ../../docker/init/02-seed-patients.sql
+# Load patient schema
+psql -h $RDS_HOST -U dbadmin -d patient_data \
+  -f ../docker/init/01-schema-patients.sql
+
+# Load patient seed data (999 patients - takes ~30 seconds)
+psql -h $RDS_HOST -U dbadmin -d patient_data \
+  -f ../docker/init/02-seed-patients.sql
 ```
 
-### Step 6: Initialize user_data Schema
+### Step 6: Load user_data Schema
 
 ```bash
-# Connect to user_data
-psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
-     -U dbadmin \
-     -d user_data
-
-# From psql, run schema
-\i ../../docker/init/03-schema-users.sql
+# Load user authentication schema
+psql -h $RDS_HOST -U dbadmin -d user_data \
+  -f ../docker/init/03-schema-users.sql
 ```
 
-### Manual Step 7: Verify
+### Step 7: Verify Initialization
 
 ```bash
-# List databases
-psql -h $(terraform output -raw rds_endpoint | cut -d: -f1) \
-     -U dbadmin \
-     -d postgres \
-     -c "\l"
+# Check patient data
+psql -h $RDS_HOST -U dbadmin -d patient_data -c "SELECT COUNT(*) FROM patients;"
+# Should return: 999
 
-# Should show:
-# - postgres (default)
-# - patient_data (clinical data)
-# - user_data (app users)
+# Check user tables
+psql -h $RDS_HOST -U dbadmin -d user_data -c "\dt"
+# Should list: users, user_identities, conversations, messages, bookmarks, user_activity_log
 ```
 
-## Troubleshooting Automatic Provisioning
+### Step 8: Document Completion
 
-### Provisioner fails with "psql: command not found"
+Update your deployment notes that RDS has been initialized. Future `terraform apply` runs won't affect the data.
 
-**Issue:** PostgreSQL client not installed
+## CI/CD Pipeline Integration
 
-**Solution:** Install psql (see Prerequisites above)
+### Azure DevOps Pipeline Setup
 
-### Provisioner fails with "connection refused"
+Your pipeline should:
 
-**Issue:** RDS not ready yet or security group blocks connection
+1. **Run Terraform** - Creates/updates infrastructure
+2. **Manual Gate** - First deployment only, wait for DB init
+3. **Deploy Containers** - Push to ECS after DB is ready
+
+Example `.pipelines/deploy-infrastructure.yml`:
+
+```yaml
+stages:
+- stage: Terraform
+  jobs:
+  - job: Apply
+    steps:
+    - script: terraform init
+    - script: terraform apply -auto-approve
+    
+- stage: DatabaseInitialization
+  # Manual approval gate - only needed on first run
+  jobs:
+  - job: WaitForManualInit
+    pool: server
+    steps:
+    - task: ManualValidation@0
+      inputs:
+        instructions: |
+          RDS has been created. If this is the first deployment:
+          1. Follow steps in infra/terraform/RDS_SETUP.md
+          2. Initialize databases manually
+          3. Approve this step when complete
+          
+          If RDS was already initialized, approve immediately.
+
+- stage: DeployContainers
+  dependsOn: DatabaseInitialization
+  jobs:
+  - job: PushToECS
+    steps:
+    - script: docker build && docker push
+    - script: aws ecs update-service ...
+```
+
+### Why Not Automate in Pipeline?
+
+**Security:**
+- CI/CD agents shouldn't have direct database access
+- Agents run on shared infrastructure with changing IPs
+- Principle of least privilege - agents deploy code, not manage data
+
+**Reliability:**
+- Database initialization is one-time, not idempotent
+- Failed automation could corrupt seed data
+- Manual execution provides checkpoint and verification
+
+**Best Practice:**
+- Infrastructure (RDS instance) = Terraform automated
+- Data (schemas, seeds) = One-time manual setup
+- Application code = CI/CD automated
+- Schema changes = Database migration tools (future: Alembic)
+
+## When to Repeat This Process
+
+You only need to initialize RDS in these scenarios:
+
+- ✅ Creating a new environment (first time dev setup)
+- ✅ Creating staging/production environments
+- ✅ Disaster recovery (RDS restored from backup needs schema verification)
+- ❌ Regular deployments (data persists across deployments)
+- ❌ Code changes (doesn't affect database)
+- ❌ Terraform updates (RDS instance isn't destroyed)
+
+## Troubleshooting
+
+### Can't connect to RDS
+
+**Issue:** Connection times out
 
 **Solutions:**
-1. Increase sleep time in `rds-provision.tf` (change `sleep 30` to `sleep 60`)
-2. Check security group allows your IP
-3. Run manual setup as fallback
+1. Verify security group allows your IP
+2. Check RDS is in correct VPC
+3. Verify RDS is publicly accessible (dev environment)
+4. Test with: `nc -zv $RDS_HOST 5432`
 
-### Provisioner fails with "database already exists"
+### Authentication failed
 
-**Issue:** Databases were already created (rerunning terraform)
+**Issue:** Password incorrect
 
-**Solution:** This is expected and safe. The `|| echo` in the script prevents errors.
-
-### Want to skip automatic provisioning?
-
-**Solution:** Comment out or remove `rds-provision.tf` file, then use manual setup.
-
-### Need to re-run initialization?
-
-**Solution:**
+**Solution:** Password is in `terraform.tfvars`:
 ```bash
-# Taint the resource to force re-run
-terraform taint terraform_data.rds_init
-
-# Apply again
-terraform apply
+grep db_password infra/terraform/terraform.tfvars
 ```
 
-## Connection Strings
+### Database already exists
+
+**Issue:** `CREATE DATABASE` fails
+
+**Solution:** Database was already created. Check with `\l` and skip to loading schemas.
+
+### Schema load fails
+
+**Issue:** Tables already exist
+
+**Solution:** Tables were already created. Safe to skip or drop/recreate:
+```sql
+-- Be careful - this deletes data!
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public;
+-- Then rerun schema files
+```
+
+### Seed data is slow
+
+**Issue:** 02-seed-patients.sql takes minutes
+
+**Solution:** This is normal. 999 patients with related records = ~30 seconds over network. Progress is not shown but file is processing.
+
+## Alternative: Lambda-Based Initialization (Future)
+
+For fully automated initialization, consider:
+
+1. **Lambda function** with init SQL files
+2. **Triggered by CloudWatch event** after RDS creation
+3. **Runs in VPC** with access to RDS
+4. **One-time execution** via Terraform trigger
+
+This requires additional infrastructure (Lambda, IAM roles, VPC config) and is overkill for a capstone project. Recommended for production systems with frequent environment creation.
+
+## Connection Strings (Post-Initialization)
 
 After setup, ECS tasks use these connection strings (automatically configured in Terraform):
 
@@ -195,85 +295,10 @@ postgresql://dbadmin:PASSWORD@RDS_ENDPOINT/patient_data
 postgresql://dbadmin:PASSWORD@RDS_ENDPOINT/user_data
 ```
 
-## Troubleshooting
-
-### Can't connect to RDS
-
-**Issue:** Connection times out
-
-**Solutions:**
-1. Check security group allows your IP:
-   ```bash
-   # Get your public IP
-   curl ifconfig.me
-   
-   # Update security group in AWS Console:
-   # EC2 > Security Groups > healthcare-ai-dev-rds-sg
-   # Add inbound rule: PostgreSQL (5432) from your IP
-   ```
-
-2. Verify RDS is publicly accessible (dev only):
-   ```bash
-   aws rds describe-db-instances \
-     --db-instance-identifier healthcare-ai-dev-db \
-     --query 'DBInstances[0].PubliclyAccessible'
-   ```
-
-### Database already exists
-
-**Issue:** `CREATE DATABASE` fails with "already exists"
-
-**Solution:** Check if it was already created:
-```sql
-\l  -- List all databases
-```
-
-### Wrong password
-
-**Issue:** Authentication failed
-
-**Solution:** Password is in `terraform.tfvars` (not committed):
-```bash
-grep db_password infra/terraform/terraform.tfvars
-```
-
-### Schema files not found
-
-**Issue:** `\i` command can't find file
-
-**Solution:** Use absolute path or run from correct directory:
-```bash
-# From infra/terraform/
-psql ... -f ../../infra/docker/init/01-schema-patients.sql
-```
-
-## Differences from Local Docker
-
-| Aspect | Local Docker | RDS Production |
-|--------|-------------|----------------|
-| Database creation | Automatic via `00-create-databases.sql` | Manual via `rds-init.sql` |
-| Schema initialization | Automatic via numbered scripts | Manual via psql |
-| Access | localhost:5432 | RDS endpoint (requires security group) |
-| Credentials | `.env` file | AWS Secrets Manager (future) |
-| Backup | `docker compose down -v` | RDS automated backups |
-
-## Migration Strategy
-
-**Current (v1):** Manual database creation
-**Future (v2):** Lambda function to run init scripts automatically after RDS creation
-**Future (v3):** Use Alembic migrations for schema versioning
-
-## Security Notes
-
-- **Never commit RDS password** - stored in `terraform.tfvars` (gitignored)
-- **Production:** Use AWS Secrets Manager for credentials
-- **Production:** Disable public accessibility, use VPN or bastion host
-- **Production:** Enable encryption at rest and in transit
-- **Production:** Configure automated backups and retention
-
 ## Related Files
 
-- `variables.tf` - Database configuration variables
+- `variables.tf` - Database configuration
 - `main.tf` - RDS instance and ECS task definitions
-- `rds-init.sql` - Database creation script
-- `../docker/init/` - Schema and seed scripts
+- `rds-init.sql` - Manual init script (SQL commands only)
+- `../docker/init/*.sql` - Schema and seed scripts
+- `.pipelines/` - CI/CD pipeline definitions
