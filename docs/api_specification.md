@@ -7,7 +7,7 @@ The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abs
 **Scope:**
 
 - Non-streaming request/response
-- In-memory conversation management (lost on restart)
+- Persistent conversation storage (PostgreSQL `user_data` database)
 - Simple health check
 - Query endpoint with citations
 - Auto-generated conversation IDs
@@ -26,27 +26,27 @@ The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abs
 
 ## Authentication
 
-All API endpoints require authentication via API key, except for the health check endpoint.
+All API endpoints require a valid Cognito JWT, except for the health check endpoint.
 
 **How to authenticate:**
 
-- Include the API key in the `X-API-Key` header with every request to protected endpoints
-- The API key is configured via the `API_KEY` environment variable on the server
-- Health check (`/health`) does not require authentication (available for monitoring tools)
+- Obtain an access/ID token by authenticating with AWS Cognito
+- Include the token as a Bearer header on every request to protected endpoints: `Authorization: Bearer <token>`
+- Health check (`/health`) does not require authentication
 
 **Protected endpoints:**
 
-- `POST /api/query` - Requires API key
-- `GET /api/conversation/{conversation_id}` - Requires API key
+- `POST /api/query` - Requires Bearer JWT
+- `GET /api/conversation/{conversation_id}` - Requires Bearer JWT
 
 **Error responses:**
 
-- `401 Unauthorized` - Missing or invalid API key
+- `401 Unauthorized` - Missing, invalid, or expired token
 
-**Development mode:**
-Set `DEV_MODE=true` to explicitly bypass authentication in local development. The server will log a prominent warning on startup when this flag is set.
+**Identity resolution:**
+The orchestrator verifies the JWT signature against Cognito's JWKS endpoint, extracts the `sub` claim, and resolves the internal user ID via the `user_identities` table in the `user_data` database. User identity is never accepted from request body or query parameters.
 
-If `API_KEY` is not set and `DEV_MODE` is not `true`, the server will **refuse to start**. This is intentional — the previous behavior of silently disabling auth when `API_KEY` was unset could lead to accidentally deploying an unprotected service.
+**Note:** The previous API key (`X-API-Key` / `API_KEY` env var) and `DEV_MODE` bypass have been removed. Local development requires a real token from the dev Cognito pool. See `docs/AUTHENTICATION_SETUP.md` for test user credentials and token acquisition.
 
 ---
 

@@ -36,7 +36,7 @@ Implement authenticated user sessions and persistent conversation history in the
 3. Resolve current authenticated user from verified claims.
 4. Use authenticated user identity to load/save only that user's conversations.
 5. Replace direct in-memory conversation access with a repository abstraction.
-6. Add persistent conversation storage using DynamoDB.
+6. Add persistent conversation storage using the PostgreSQL `user_data` database.
 7. Ensure endpoints never trust user identity in request body/query params.
 
 ### Non-Goals For This Slice
@@ -118,33 +118,38 @@ Merge criteria:
 
 - Route handlers use service/repository interfaces, not direct `ConversationManager` calls.
 
-### PR C: DynamoDB Persistence
+### PR C: PostgreSQL Persistence
 
 Goal:
 
-- Add DynamoDB repository implementation and switchable backend wiring.
+- Add PostgreSQL repository implementation backed by the `user_data` database and wire it into the service layer from PR B.
 
 Likely files:
 
-- New DynamoDB repository module under `llm-orchestrator/src/`
+- New PostgreSQL repository module under `llm-orchestrator/src/` (e.g. `repositories/postgres_conversation_repo.py`)
 - `llm-orchestrator/src/main.py`
-- `llm-orchestrator/requirements.txt` (if additional JWT crypto libs are needed)
+- `llm-orchestrator/requirements.txt` (add `sqlalchemy`, `asyncpg` or `psycopg2-binary` if not present)
 - `llm-orchestrator/tests/unit/` and `tests/integration/` updates
 
 Design notes:
 
-- Keep in-memory fallback for local development when DynamoDB config is absent.
-- Use token-derived user ID partitioning for ownership isolation.
+- Database is already running in Docker. No separate provisioning needed for local dev — just `USER_DB_URL=postgresql://dev:devpass@database:5432/user_data`.
+- The `user_data` database already has `conversations` and `messages` tables ready to use (see `infra/docker/init/03-schema-users.sql`).
+- Ownership is enforced via the `user_id` FK on `conversations` and `messages` tables — all queries must filter by the resolved internal `user_id`.
+- User ID resolution: Cognito JWT `sub` → `user_identities` lookup → internal `users.id`. This is a DB query, not a direct token claim. The `get_current_user` dependency from PR A must return the internal UUID, not the raw `sub`.
+- `messages.sources` is a `JSONB` column — store RAG source citations there rather than as a separate structure.
+- Keep in-memory adapter from PR B as the fallback when `USER_DB_URL` is absent (so unit tests don't require a live DB).
 
 Verification:
 
-- Conversations persist across process restart when DynamoDB backend is enabled.
-- User A cannot load User B conversation IDs.
+- Conversations and messages persist across process restart.
+- User A cannot load or modify User B's conversation IDs (non-enumerating 404 semantics).
+- Sources are serialized into `messages.sources` correctly and round-trip cleanly.
 
 Merge criteria:
 
-- Repo backend selected via env config.
-- Integration coverage includes persistence and ownership checks.
+- Repo backend selected via `USER_DB_URL` env config.
+- Integration coverage includes persistence, ownership checks, and JSONB sources round-trip.
 
 ### PR D: User-Scoped Conversation Listing + Contract Polish
 
@@ -187,8 +192,7 @@ Planned additions in orchestrator env config:
 
 1. Cognito issuer and audience/client config.
 2. Token use expectation (`access` vs `id`) configuration.
-3. DynamoDB table name and region.
-4. Optional local Dynamo endpoint override for development.
+3. `USER_DB_URL` — PostgreSQL connection string for the `user_data` database (e.g. `postgresql://dev:devpass@database:5432/user_data`).
 
 Planned removals from orchestrator auth behavior:
 
@@ -200,9 +204,9 @@ Planned removals from orchestrator auth behavior:
 Expected infra support requests during this effort:
 
 1. Cognito user pool / app client details and token validation parameters.
-2. DynamoDB table provisioning for conversation persistence.
-3. Runtime env variable injection for orchestrator service.
-4. IAM permissions for DynamoDB read/write access.
+2. Confirm `user_data` database and schema (`03-schema-users.sql`) is applied on the shared/prod RDS instance.
+3. Runtime env variable injection for orchestrator service (`USER_DB_URL`, Cognito config).
+4. IAM/network permissions for orchestrator to reach RDS `user_data` in deployed environments.
 
 ## Completed Work (Reference)
 

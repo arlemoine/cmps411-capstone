@@ -11,7 +11,7 @@ Complete overview of the authentication system for the Healthcare AI application
 ## System Overview
 
 **Authentication Provider:** AWS Cognito
-**User Database:** PostgreSQL (`healthcare_users` database)
+**User Database:** PostgreSQL (`user_data` database)
 **Architecture Pattern:** Two-table identity mapping
 
 ### Why This Architecture?
