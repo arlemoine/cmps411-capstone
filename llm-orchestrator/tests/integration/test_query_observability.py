@@ -45,44 +45,59 @@ def mock_router() -> MagicMock:
 
 @pytest.fixture
 def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
-    monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBS_LOG_TARGET", "container")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
+    from auth import get_current_user, UserPrincipal
 
-    with TestClient(app) as client:
-        app.state.query_router = mock_router
-        yield client
-    app.state.query_router = None
+    app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
+    try:
+        with TestClient(app) as client:
+            client.headers.update({"Authorization": "Bearer obs-enabled-test-token"})
+            app.state.query_router = mock_router
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.state.query_router = None
 
 
 @pytest.fixture
 def disabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
-    monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBS_LOG_TARGET", "off")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
+    from auth import get_current_user, UserPrincipal
 
-    with TestClient(app) as client:
-        app.state.query_router = mock_router
-        yield client
-    app.state.query_router = None
+    app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
+    try:
+        with TestClient(app) as client:
+            client.headers.update({"Authorization": "Bearer obs-disabled-test-token"})
+            app.state.query_router = mock_router
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.state.query_router = None
 
 
 @pytest.fixture
 def debug_events_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock):
-    monkeypatch.setenv("DEV_MODE", "true")
     monkeypatch.setenv("OBS_LOG_TARGET", "container+response")
     monkeypatch.setenv("OBSERVABILITY_ENV", "test")
 
     from main import app
+    from auth import get_current_user, UserPrincipal
 
-    with TestClient(app) as client:
-        app.state.query_router = mock_router
-        yield client
-    app.state.query_router = None
+    app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
+    try:
+        with TestClient(app) as client:
+            client.headers.update({"Authorization": "Bearer obs-debug-test-token"})
+            app.state.query_router = mock_router
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.state.query_router = None
 
 
 def _parse_payloads(stream: StringIO) -> list[dict]:
@@ -132,7 +147,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-no-debug-field", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-no-debug-field"},
         )
 
         assert response.status_code == 200
@@ -144,7 +159,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-pr2-123", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-pr2-123"},
         )
 
         assert response.status_code == 200
@@ -191,7 +206,7 @@ class TestQueryObservability:
         response = disabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-pr2-disabled", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-pr2-disabled"},
         )
 
         assert response.status_code == 200
@@ -214,7 +229,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "Context cleanup check"},
-            headers={"X-Request-ID": "req-pr2-cleanup", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-pr2-cleanup"},
         )
 
         assert response.status_code == 200
@@ -243,7 +258,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": request_id, "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": request_id},
         )
 
         assert response.status_code == 502
@@ -267,7 +282,7 @@ class TestQueryObservability:
         response = enabled_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": request_id, "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": request_id},
         )
 
         assert response.status_code == 500
@@ -289,7 +304,7 @@ class TestQueryObservability:
         response = debug_events_query_client.post(
             "/api/query",
             json={"query": "What is diabetes?"},
-            headers={"X-Request-ID": "req-debug-success", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-debug-success"},
         )
 
         assert response.status_code == 200
@@ -312,7 +327,7 @@ class TestQueryObservability:
         response = debug_events_query_client.post(
             "/api/query",
             json={"query": "Find patients"},
-            headers={"X-Request-ID": "req-debug-error", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-debug-error"},
         )
 
         assert response.status_code == 502
@@ -347,7 +362,7 @@ class TestQueryObservability:
         response = debug_events_query_client.post(
             "/api/query",
             json={"query": "Generate lots of events"},
-            headers={"X-Request-ID": "req-debug-cap", "X-API-Key": "obs-tests"},
+            headers={"X-Request-ID": "req-debug-cap"},
         )
 
         assert response.status_code == 200

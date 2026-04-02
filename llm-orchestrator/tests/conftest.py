@@ -8,67 +8,77 @@ directory and all subdirectories.
 """
 
 import os
-import secrets
 import pytest
 from fastapi.testclient import TestClient
 
 
 @pytest.fixture(scope="session", autouse=True)
-def set_dev_mode():
+def set_cognito_env():
     """
-    Enable DEV_MODE for the entire test session.
+    Set required Cognito environment variables for the entire test session.
 
     scope="session" means this runs once for all tests combined, not once per test.
     autouse=True means it applies automatically — tests do not need to request it.
 
-    With DEV_MODE=true, the require_api_key dependency is bypassed so that
-    most tests do not need to set up API keys. Tests that specifically test
-    authentication behaviour use the auth_client fixture instead, which
-    overrides this setting.
+    These values are syntactically valid but not real Cognito resources.
+    They satisfy the lifespan() startup validation so the app starts without
+    error. Individual tests use app.dependency_overrides to bypass actual JWT
+    verification — these env vars are never used to make real JWKS calls.
+
+    setdefault is used so that real env vars (e.g. in a CI environment with a
+    live Cognito pool) are preserved rather than overwritten.
     """
-    os.environ["DEV_MODE"] = "true"
-    os.environ.pop("API_KEY", None)
+    os.environ.setdefault("COGNITO_REGION", "us-east-1")
+    os.environ.setdefault("COGNITO_USER_POOL_ID", "us-east-1_TestPool")
+    os.environ.setdefault("COGNITO_CLIENT_ID", "test-client-id")
     yield
-    # Teardown: clean up after the full test session finishes.
-    os.environ.pop("DEV_MODE", None)
 
 
 @pytest.fixture
 def client():
     """
-    A fresh TestClient for each test, with DEV_MODE=true (auth bypassed).
+    A fresh TestClient for each test, with get_current_user overridden to
+    return a fixed test principal. This is the standard auth bypass for all
+    tests that are not specifically testing authentication behaviour.
 
-    TestClient wraps your FastAPI app so you can call it like a real HTTP
-    server without binding to a port. Because no scope is specified, a new
-    client is created for each individual test, keeping tests fully isolated.
+    app.dependency_overrides is the FastAPI-blessed pattern for dependency
+    injection in tests. It is preferred over env var manipulation because:
+    - It does not alter the auth code's runtime behaviour
+    - It is not affected by module import caching
+    - Override is scoped to this fixture and cleared in teardown
 
     Use this fixture for all tests that are not specifically testing auth.
     """
     from main import app
-    with TestClient(app) as c:
-        yield c
+    from auth import get_current_user, UserPrincipal
+
+    test_principal = UserPrincipal(sub="test-sub-abc123")
+    app.dependency_overrides[get_current_user] = lambda: test_principal
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.fixture
 def auth_client():
     """
-    A TestClient with DEV_MODE disabled and a per-run generated API key.
+    A TestClient with NO dependency_override on get_current_user.
 
-    Use this fixture in tests that need to exercise the real authentication
-    path — verifying 401 responses, confirming the correct key is accepted,
-    and testing information-disclosure behaviour.
+    Use this fixture in tests that exercise the real JWT verification path —
+    confirming 401 on missing/invalid/malformed tokens. Since there is no real
+    Cognito available in tests, all requests without a valid JWT will return 401.
 
-    The key is generated fresh each run via secrets.token_urlsafe() and
-    attached as c.test_api_key so tests can reference the correct value
-    without hardcoding it.
+    raise_server_exceptions=False ensures HTTP error responses (including 401)
+    are returned as response objects rather than being raised as exceptions.
     """
-    os.environ.pop("DEV_MODE", None)
-    test_api_key = secrets.token_urlsafe(32)
-    os.environ["API_KEY"] = test_api_key
     from main import app
-    with TestClient(app) as c:
-        c.test_api_key = test_api_key
-        yield c
-    # Teardown: restore DEV_MODE so subsequent tests are unaffected.
-    os.environ["DEV_MODE"] = "true"
-    os.environ.pop("API_KEY", None)
+    from auth import get_current_user
+
+    app.dependency_overrides.pop(get_current_user, None)
+    try:
+        with TestClient(app, raise_server_exceptions=False) as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

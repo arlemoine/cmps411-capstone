@@ -173,25 +173,8 @@ class TestQueryEndpointValidation:
 class TestGlobalExceptionHandler:
     """Tests for the app-level catch-all exception handler."""
 
-    async def test_global_500_includes_debug_in_dev_mode(self):
-        """In DEV_MODE, the global 500 handler includes exception type and message."""
-        import os
-        os.environ["DEV_MODE"] = "true"
-        from main import global_exception_handler
-
-        exc = RuntimeError("test boom")
-        response = await global_exception_handler(None, exc)
-
-        assert response.status_code == 500
-        import json
-        body = json.loads(response.body)
-        assert body["error"] == "Internal server error"
-        assert body["debug"]["exception_type"] == "RuntimeError"
-        assert "test boom" in body["debug"]["exception_message"]
-
-    async def test_global_500_no_debug_without_dev_mode(self, monkeypatch):
-        """Without DEV_MODE, the global 500 handler omits debug details."""
-        monkeypatch.delenv("DEV_MODE", raising=False)
+    async def test_global_500_never_includes_debug_details(self):
+        """The global 500 handler never includes exception details in the response."""
         from main import global_exception_handler
 
         exc = ValueError("secret details")
@@ -206,7 +189,9 @@ class TestGlobalExceptionHandler:
 class TestStartupWiring:
 
     def test_lifespan_passes_observability_config_to_query_router(self, monkeypatch):
-        monkeypatch.setenv("DEV_MODE", "true")
+        monkeypatch.setenv("COGNITO_REGION", "us-east-1")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "us-east-1_TestPool")
+        monkeypatch.setenv("COGNITO_CLIENT_ID", "test-client-id")
         monkeypatch.setenv("OBS_LOG_TARGET", "container+cloudwatch")
         monkeypatch.setenv("OBSERVABILITY_ENV", "test")
         monkeypatch.setenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
