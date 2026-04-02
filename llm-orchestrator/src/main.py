@@ -6,15 +6,17 @@ Real query processing logic is added in subsequent implementation chunks.
 """
 
 import asyncio
+import base64
+import hashlib
+import json
 import re
 import secrets
 import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -45,6 +47,7 @@ from observability import (
     stage_timer_elapsed_ms,
     stage_timer_start,
 )
+from auth import UserPrincipal, get_current_user
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
@@ -80,9 +83,26 @@ logger = logging.getLogger("orchestrator")
 
 
 def _rate_limit_key(request: Request) -> str:
-    """Key rate limits by API key so each caller gets its own budget.
-    Falls back to IP for unauthenticated requests (e.g. /health)."""
-    return request.headers.get("X-API-Key") or get_remote_address(request)
+    """Key rate limits by user identity so token rotation does not reset a
+    user's rate limit bucket.
+
+    Extracts the sub claim from the unverified JWT payload and hashes it.
+    Hashing prevents the sub value from appearing in slowapi log output.
+    Falls back to IP for unauthenticated requests (e.g. /health) or any
+    token that cannot be decoded.
+    """
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        try:
+            payload_b64 = auth_header[7:].split(".")[1]
+            padding = "=" * (4 - len(payload_b64) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding))
+            sub = payload.get("sub")
+            if sub:
+                return hashlib.sha256(sub.encode()).hexdigest()
+        except Exception:
+            pass
+    return get_remote_address(request)
 
 
 limiter = Limiter(key_func=_rate_limit_key)
@@ -136,24 +156,21 @@ async def lifespan(app: FastAPI):
     a non-zero code and the deployment fails visibly rather than silently
     running without authentication.
     """
-    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
-    api_key = os.getenv("API_KEY", "")
+    cognito_region = os.getenv("COGNITO_REGION", "")
+    cognito_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+    cognito_client_id = os.getenv("COGNITO_CLIENT_ID", "")
 
-    if not dev_mode and not api_key:
+    if not all([cognito_region, cognito_pool_id, cognito_client_id]):
         raise RuntimeError(
-            "API_KEY environment variable is not set. "
-            "Set API_KEY to a secret value, or set DEV_MODE=true to "
-            "explicitly bypass authentication for local development. "
-            "Generate a key with: openssl rand -hex 32"
+            "Cognito configuration is incomplete. "
+            "COGNITO_REGION, COGNITO_USER_POOL_ID, and COGNITO_CLIENT_ID must all be set."
         )
 
-    if dev_mode:
-        logger.warning("=" * 60)
-        logger.warning("WARNING: DEV_MODE=true — authentication is DISABLED")
-        logger.warning("Never run with DEV_MODE=true in staging or production.")
-        logger.warning("=" * 60)
-    else:
-        logger.info("Authentication enabled. API key configured.")
+    logger.info(
+        "Cognito JWT auth enabled (region=%s, pool=%s)",
+        cognito_region,
+        cognito_pool_id,
+    )
 
     obs_config = load_observability_config(os.environ)
     app.state.observability_config = obs_config
@@ -286,7 +303,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
+    allow_headers=["Content-Type", "Authorization", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
     max_age=600,
 )
 
@@ -332,31 +349,7 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
     CORS errors when the actual issue is an internal server error.
     """
     logger.exception("Unhandled exception: %s", exc)
-    content: dict = {"error": "Internal server error"}
-    if os.getenv("DEV_MODE", "").lower() == "true":
-        content["debug"] = {
-            "exception_type": type(exc).__name__,
-            "exception_message": str(exc),
-        }
-    return JSONResponse(status_code=500, content=content)
-
-# ── Auth Dependency ───────────────────────────────────────────────
-
-
-async def require_api_key(
-    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-) -> None:
-    """FastAPI dependency that enforces API key authentication.
-
-    Bypassed entirely when DEV_MODE=true. The alias is required because
-    FastAPI normalizes header names to snake_case by default.
-    """
-    if os.getenv("DEV_MODE", "").lower() == "true":
-        return
-    expected = os.getenv("API_KEY", "")
-    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
-
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
 # ── Routes ────────────────────────────────────────────────────────
 
@@ -393,7 +386,7 @@ async def health_check() -> HealthResponse:
 async def query_endpoint(
     request: Request,
     body: QueryRequest,
-    _: None = Depends(require_api_key),
+    user: UserPrincipal = Depends(get_current_user),
 ) -> QueryResponse | JSONResponse:
     """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
     obs_config = getattr(
@@ -570,7 +563,7 @@ async def query_endpoint(
 async def get_conversation(
     request: Request,
     conversation_id: str,
-    _: None = Depends(require_api_key),
+    user: UserPrincipal = Depends(get_current_user),
 ) -> ConversationHistoryResponse:
     """Retrieve conversation history by ID."""
     if not _CONV_ID_RE.match(conversation_id):

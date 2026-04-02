@@ -11,7 +11,7 @@ Complete overview of the authentication system for the Healthcare AI application
 ## System Overview
 
 **Authentication Provider:** AWS Cognito
-**User Database:** PostgreSQL (`healthcare_users` database)
+**User Database:** PostgreSQL (`user_data` database)
 **Architecture Pattern:** Two-table identity mapping
 
 ### Why This Architecture?
@@ -72,11 +72,11 @@ terraform output cognito_client_id
 
 ```
 Username: sysadmin
-Password: TestPass123!
+Password: <stored in team password manager>
 Group: admins
 
 Username: testuser
-Password: TestPass123!
+Password: <stored in team password manager>
 Group: users
 ```
 
@@ -178,10 +178,10 @@ If Cognito must be recreated (nuclear option):
 
 ```bash
 aws cognito-idp admin-initiate-auth \
-  --user-pool-id us-east-1_XBinEf5oU \
-  --client-id 7g0gh4hagq65jmsd4pc3ka7bu6 \
+  --user-pool-id "$COGNITO_USER_POOL_ID" \
+  --client-id "$COGNITO_CLIENT_ID" \
   --auth-flow ADMIN_NO_SRP_AUTH \
-  --auth-parameters USERNAME=sysadmin,PASSWORD='TestPass123!'
+  --auth-parameters USERNAME=sysadmin,PASSWORD='<your-password>'
 ```
 
 Returns access token, ID token, and refresh token.
@@ -204,7 +204,7 @@ Should return response (not 401 Unauthorized).
 
 Visit: https://us-east-1xbinef5ou.auth.us-east-1.amazoncognito.com/login?client_id=7g0gh4hagq65jmsd4pc3ka7bu6&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000
 
-Login with sysadmin/TestPass123!
+Login with sysadmin or testuser (credentials in team password manager)
 
 Should redirect to `http://localhost:3000?code=xxxxx`
 

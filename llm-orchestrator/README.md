@@ -24,15 +24,17 @@ For general project setup, including Docker and running services, refer to the [
 
 The Orchestrator uses several environment variables for configuration. These are typically defined in an `.env` file in the `infra/docker/` directory or managed via ECS task definitions in production.
 
-| Variable           | Purpose                                                              |
-| :----------------- | :------------------------------------------------------------------- |
-| `API_KEY`          | Auth token for API access (any string for local dev)                 |
-| `DEV_MODE`         | Set `true` to bypass auth entirely (local dev only)                  |
-| `AWS_REGION`       | AWS region (e.g., `us-east-1`)                                       |
-| `BEDROCK_MODEL_ID` | Claude model ID (e.g., `us.anthropic.claude-sonnet-4-6`)             |
-| `BEDROCK_KB_ID`    | Bedrock Knowledge Base ID                                            |
-| `MCP_SERVER_URL`   | MCP server endpoint (e.g., `http://mcp-server:8000`)                 |
-| `OBS_LOG_TARGET`   | Observability logging target (see [full docs](#observability) below) |
+| Variable                | Purpose                                                              |
+| :---------------------- | :------------------------------------------------------------------- |
+| `COGNITO_REGION`        | AWS region for Cognito (e.g., `us-east-1`)                           |
+| `COGNITO_USER_POOL_ID`  | Cognito User Pool ID for JWT verification                            |
+| `COGNITO_CLIENT_ID`     | Cognito App Client ID                                                |
+| `USER_DB_URL`           | PostgreSQL connection string for `user_data` database                |
+| `AWS_REGION`            | AWS region (e.g., `us-east-1`)                                       |
+| `BEDROCK_MODEL_ID`      | Claude model ID (e.g., `us.anthropic.claude-sonnet-4-6`)             |
+| `BEDROCK_KB_ID`         | Bedrock Knowledge Base ID                                            |
+| `MCP_SERVER_URL`        | MCP server endpoint (e.g., `http://mcp-server:8000`)                 |
+| `OBS_LOG_TARGET`        | Observability logging target (see [full docs](#observability) below) |
 
 **AWS Credentials:** The orchestrator requires AWS credentials to access Bedrock services for RAG queries. Refer to the [main setup guide](../../docs/setup.md) for local configuration details.
 
@@ -76,8 +78,8 @@ The Orchestrator includes detailed observability for request lifecycle and tool 
 ## Planning & Roadmap
 
 Detailed plans for past and future development phases are available:
-*   [Phase 2 Plan: MCP Integration](../../docs/plans/phase_2_orchestrator.md)
-*   [Phase 3 Plan: Production Hardening](../../docs/plans/phase_3_orchestrator.md)
+*   [Active PR Plan: Auth + Persistence](../../docs/plans/orchestrator_pr_plans.md)
+*   [Future Roadmap](../../docs/plans/future_orchestrator_roadmap.md)
 
 ## Testing
 
