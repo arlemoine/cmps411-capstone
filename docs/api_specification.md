@@ -56,14 +56,14 @@ The API is configured to accept requests from the frontend application, which ru
 
 **Why CORS is needed:**
 
-The frontend (React) and backend (FastAPI) run on different ports, which browsers treat as different origins. Without CORS configuration, browsers block these cross-origin requests for security reasons. Additionally, the custom `X-API-Key` header requires CORS preflight approval.
+The frontend (React) and backend (FastAPI) run on different ports, which browsers treat as different origins. Without CORS configuration, browsers block these cross-origin requests for security reasons.
 
 **CORS Settings:**
 
 - **Allowed Origins**: Frontend URLs (e.g., `http://localhost:3000`, `http://localhost:5173`)
 - **Allowed Methods**: `GET`, `POST`, `DELETE`, `OPTIONS`
-- **Allowed Headers**: `Content-Type`, `X-API-Key`
-- **Allow Credentials**: `false` (not needed with API key auth)
+- **Allowed Headers**: `Content-Type`, `Authorization`, `X-Request-ID`, `X-Trace-ID`
+- **Allow Credentials**: `false`
 - **Max Age**: 600 seconds (cache preflight requests for 10 minutes)
 
 **Development vs Production:**
@@ -239,7 +239,7 @@ This is important for mid-conversation errors — the client should preserve the
 
 - `200 OK` - Query processed successfully
 - `400 Bad Request` - Invalid request (empty query, invalid format). Response: `{"error": "..."}`
-- `401 Unauthorized` - Missing or invalid API key. Response: `{"error": "..."}`
+- `401 Unauthorized` - Missing, invalid, or expired token. Response: `{"error": "..."}`
 - `429 Too Many Requests` - Rate limit exceeded
 - `500 Internal Server Error` - Server error. Response: `{"error": "...", "conversation_id": "..."}`
 - `502 Bad Gateway` - Upstream service (Bedrock/MCP) error. Response: `{"error": "...", "conversation_id": "..."}`
@@ -322,7 +322,7 @@ X-API-Key: your-api-key-here
 
 - `200 OK` - Conversation found
 - `400 Bad Request` - Invalid conversation_id format
-- `401 Unauthorized` - Missing or invalid API key
+- `401 Unauthorized` - Missing, invalid, or expired token
 - `404 Not Found` - Conversation doesn't exist or expired
 - `429 Too Many Requests` - Rate limit exceeded
 
@@ -356,9 +356,10 @@ X-API-Key: your-api-key-here
 
 ```typescript
 // src/api/orchestrator.ts
+// Token acquisition: see docs/AUTHENTICATION_SETUP.md for how to obtain a
+// Cognito access token (fetchAuthSession from aws-amplify/auth).
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
-const API_KEY = import.meta.env.VITE_API_KEY || '';
 
 export interface QueryRequest {
   query: string;
@@ -411,12 +412,12 @@ export class QueryError extends Error {
   }
 }
 
-export async function sendQuery(request: QueryRequest): Promise<QueryResponse> {
+export async function sendQuery(request: QueryRequest, token: string): Promise<QueryResponse> {
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-API-Key': API_KEY,
+      'Authorization': `Bearer ${token}`,
     },
     body: JSON.stringify(request),
   });
@@ -440,20 +441,21 @@ export async function checkHealth() {
 }
 
 export async function getConversation(
-  conversationId: string
+  conversationId: string,
+  token: string,
 ): Promise<ConversationHistoryResponse> {
   const response = await fetch(
     `${API_BASE_URL}/api/conversation/${conversationId}`,
     {
       headers: {
-        'X-API-Key': API_KEY,
+        'Authorization': `Bearer ${token}`,
       },
     }
   );
 
   if (!response.ok) {
     if (response.status === 401) {
-      throw new Error('Unauthorized: Invalid API key');
+      throw new Error('Unauthorized: invalid or expired token');
     }
     if (response.status === 404) {
       throw new Error('Conversation not found');
@@ -484,18 +486,17 @@ AWS_REGION=us-east-1
 BEDROCK_MODEL_ID=<bedrock-model-id>
 BEDROCK_KB_ID=<knowledge-base-id>
 MCP_SERVER_URL=http://mcp-server:8000
-API_KEY=<your-secret-api-key>
-DEV_MODE=true                        # Set to true to bypass auth in local development
+COGNITO_REGION=us-east-1
+COGNITO_USER_POOL_ID=<your-pool-id>
+COGNITO_CLIENT_ID=<your-client-id>
 FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for CORS
 ```
 
-**API Key Configuration:**
+**Authentication Configuration:**
 
-- Generate a secure random API key: `openssl rand -hex 32`
-- Keep this value secret - never commit to git
-- `API_KEY` is required unless `DEV_MODE=true` is set — the server will refuse to start if neither is configured
-- In local development, set `DEV_MODE=true` in your `.env` file to bypass auth without needing a key
-- Frontend must set `VITE_API_KEY` in `chat-ui/.env` to match the backend API key
+- All three Cognito variables are required — the server will refuse to start if any are missing
+- Local development requires a real Cognito access token; see `docs/AUTHENTICATION_SETUP.md` for token acquisition
+- There is no bypass mode — every request to a protected endpoint must carry a valid Bearer token
 
 **CORS Configuration:**
 
@@ -510,69 +511,73 @@ FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for 
 ### Example Queries
 
 ```bash
-# Test 1: Health check
+# Obtain a token first — see docs/AUTHENTICATION_SETUP.md for full instructions.
+# Quick CLI method (requires AWS credentials and ADMIN_NO_SRP_AUTH enabled):
+# TOKEN=$(aws cognito-idp admin-initiate-auth ... | jq -r '.AuthenticationResult.AccessToken')
+
+# Test 1: Health check (no token required)
 curl http://localhost:8080/health
 
 # Test 2: Simple query (no conversation_id)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What is diabetes?"}'
 
 # Test 3: Follow-up query (with conversation_id)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What are the symptoms?", "conversation_id": "conv_abc123"}'
 
 # Test 4: Patient data query
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What is patient 12345'\''s blood pressure?"}'
 
 # Test 5: Invalid query (empty)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": ""}'
 
 # Test 6: Get conversation history
 curl http://localhost:8080/api/conversation/conv_abc123 \
-  -H "X-API-Key: your-api-key-here"
+  -H "Authorization: Bearer $TOKEN"
 
 # Test 7: Get non-existent conversation (should return 404)
 curl http://localhost:8080/api/conversation/invalid_id \
-  -H "X-API-Key: your-api-key-here"
+  -H "Authorization: Bearer $TOKEN"
 
-# Test 8: Query without API key (should return 401)
+# Test 8: Query without token (should return 401)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
   -d '{"query": "What is diabetes?"}'
 
-# Test 9: Query with invalid API key (should return 401)
+# Test 9: Query with invalid token (should return 401)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: invalid-key" \
+  -H "Authorization: Bearer invalid-token" \
   -d '{"query": "What is diabetes?"}'
 
 # Test 10: CORS preflight request (should return CORS headers)
 curl -X OPTIONS http://localhost:8080/api/query \
   -H "Origin: http://localhost:3000" \
   -H "Access-Control-Request-Method: POST" \
-  -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
+  -H "Access-Control-Request-Headers: Content-Type, Authorization" \
   -v
 
 # Expected response headers:
 # Access-Control-Allow-Origin: http://localhost:3000
 # Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS
-# Access-Control-Allow-Headers: Content-Type, X-API-Key
+# Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID, X-Trace-ID
 
 # Test 11: Rate limiting (send 21 requests rapidly, 21st should return 429)
 for i in {1..21}; do
   curl -X POST http://localhost:8080/api/query \
     -H "Content-Type: application/json" \
-    -H "X-API-Key: your-api-key-here" \
+    -H "Authorization: Bearer $TOKEN" \
     -d '{"query": "Test rate limit"}' \
     -w "\nRequest $i: HTTP %{http_code}\n"
 done
@@ -591,7 +596,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 ## Notes
 
 - **Conversation storage**: In-memory only. Conversations are lost when container restarts.
-- **Rate limiting**: 20 requests per minute per API key. Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
+- **Rate limiting**: 20 requests per minute per user (keyed by JWT `sub` claim). Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query
@@ -607,7 +612,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 **Common causes:**
 
 1. Frontend origin not in the server's `allow_origins` list
-2. Custom header (`X-API-Key`) not in `allow_headers`
+2. `Authorization` header not in `allow_headers`
 3. Typo in origin URL (check trailing slashes)
 
 **Diagnosis:**
@@ -615,7 +620,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 Check the browser Network tab for the preflight OPTIONS request and verify the response includes:
 
 - `Access-Control-Allow-Origin: http://localhost:5173` (or your origin)
-- `Access-Control-Allow-Headers: Content-Type, X-API-Key`
+- `Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID, X-Trace-ID`
 
 Test preflight manually:
 
@@ -623,32 +628,32 @@ Test preflight manually:
 curl -X OPTIONS http://localhost:8080/api/query \
   -H "Origin: http://localhost:5173" \
   -H "Access-Control-Request-Method: POST" \
-  -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
+  -H "Access-Control-Request-Headers: Content-Type, Authorization" \
   -v
 ```
 
 **Common causes from the frontend side:**
 
 - Origin URL doesn't match what's in the server's allow-list (check `VITE_API_URL`, no trailing slashes)
-- Missing `X-API-Key` in request headers
+- Missing `Authorization` header in request
 - Production deploy: `FRONTEND_URL` env var not set on the server to match your deployed domain
 
 ---
 
 ## Security Considerations
 
-**API Key Authentication:**
+**JWT Bearer Authentication (Cognito RS256):**
 
-- Simple header-based authentication (`X-API-Key`)
-- Single shared key for all users — no per-user identity
+- Every protected request must carry a valid Cognito access token in the `Authorization: Bearer` header
+- Tokens are verified against Cognito's public JWKS endpoint (RS256 signature + issuer + `token_use` claim)
+- Tokens expire after 1 hour; clients must refresh via Cognito before expiry
+- There is no bypass mode — `DEV_MODE` has been removed
 
 **Best Practices:**
 
-- Generate secure random keys: `openssl rand -hex 32`
-- Never commit API keys to git
-- Store keys in environment variables
-- Use different keys for dev/staging/production
-- Set `DEV_MODE=true` explicitly for local development (never in staging/production)
+- Never commit tokens or credentials to git
+- Store Cognito config in environment variables (Pool ID, Client ID)
+- Use separate Cognito user pools or app clients for dev/staging/production
 
 **HTTPS/TLS:**
 
@@ -663,4 +668,4 @@ TLS is enforced at the infrastructure level (AWS ALB), not in the application co
 
 **Production requirements:** HTTPS/TLS for all API traffic (mandatory for PHI), audit logging of patient data access, secure credential storage (AWS Secrets Manager), HIPAA compliance.
 
-Planned auth upgrades (JWT/Cognito, RBAC) are tracked in the longer-term backlog.
+Role-based access control (RBAC) and per-user conversation persistence are tracked in the longer-term backlog.
