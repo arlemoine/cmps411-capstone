@@ -54,7 +54,7 @@ def enabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMock
     app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
     try:
         with TestClient(app) as client:
-            client.headers.update({"Authorization": "Bearer obs-enabled-test-token"})
+            client.headers.update({"Authorization": "Bearer fakehdr.eyJzdWIiOiAib2JzLWVuYWJsZWQtc3ViIn0.fakesig"})
             app.state.query_router = mock_router
             yield client
     finally:
@@ -73,7 +73,7 @@ def disabled_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: MagicMoc
     app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
     try:
         with TestClient(app) as client:
-            client.headers.update({"Authorization": "Bearer obs-disabled-test-token"})
+            client.headers.update({"Authorization": "Bearer fakehdr.eyJzdWIiOiAib2JzLWRpc2FibGVkLXN1YiJ9.fakesig"})
             app.state.query_router = mock_router
             yield client
     finally:
@@ -92,7 +92,7 @@ def debug_events_query_client(monkeypatch: pytest.MonkeyPatch, mock_router: Magi
     app.dependency_overrides[get_current_user] = lambda: UserPrincipal(sub="obs-test-sub")
     try:
         with TestClient(app) as client:
-            client.headers.update({"Authorization": "Bearer obs-debug-test-token"})
+            client.headers.update({"Authorization": "Bearer fakehdr.eyJzdWIiOiAib2JzLWRlYnVnLXN1YiJ9.fakesig"})
             app.state.query_router = mock_router
             yield client
     finally:

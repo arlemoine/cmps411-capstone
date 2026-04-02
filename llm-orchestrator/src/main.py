@@ -6,7 +6,9 @@ Real query processing logic is added in subsequent implementation chunks.
 """
 
 import asyncio
+import base64
 import hashlib
+import json
 import re
 import secrets
 import logging
@@ -81,16 +83,25 @@ logger = logging.getLogger("orchestrator")
 
 
 def _rate_limit_key(request: Request) -> str:
-    """Key rate limits by JWT subject so each user gets their own budget.
+    """Key rate limits by user identity so token rotation does not reset a
+    user's rate limit bucket.
 
-    Hashes the raw Bearer token for use as the bucket key. Hashing prevents
-    token values from appearing in slowapi rate-limit log output. Falls back
-    to IP for unauthenticated requests (e.g. /health).
+    Extracts the sub claim from the unverified JWT payload and hashes it.
+    Hashing prevents the sub value from appearing in slowapi log output.
+    Falls back to IP for unauthenticated requests (e.g. /health) or any
+    token that cannot be decoded.
     """
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
-        raw = auth_header[7:]
-        return hashlib.sha256(raw.encode()).hexdigest()
+        try:
+            payload_b64 = auth_header[7:].split(".")[1]
+            padding = "=" * (4 - len(payload_b64) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding))
+            sub = payload.get("sub")
+            if sub:
+                return hashlib.sha256(sub.encode()).hexdigest()
+        except Exception:
+            pass
     return get_remote_address(request)
 
 

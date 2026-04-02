@@ -74,11 +74,13 @@ def auth_client():
     are returned as response objects rather than being raised as exceptions.
     """
     from main import app
-    from auth import get_current_user
+    from auth import get_current_user, _fetch_jwks
 
     app.dependency_overrides.pop(get_current_user, None)
+    _fetch_jwks.cache_clear()
     try:
         with TestClient(app, raise_server_exceptions=False) as c:
             yield c
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+        _fetch_jwks.cache_clear()

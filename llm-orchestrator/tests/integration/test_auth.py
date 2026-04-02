@@ -70,11 +70,8 @@ class TestAuthentication:
         """When Cognito JWKS endpoint is unreachable the response must be 503."""
         import base64
         import json
-        import auth
         import requests
         from unittest.mock import patch
-
-        auth._fetch_jwks.cache_clear()
 
         def _b64(data: dict | bytes) -> str:
             raw = json.dumps(data, separators=(",", ":")).encode() if isinstance(data, dict) else data
