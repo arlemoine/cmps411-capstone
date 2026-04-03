@@ -248,3 +248,36 @@ class TestCleanupOldConversations:
             cm._conversations[conv_id]["last_accessed"] = old_time
 
         assert cm.cleanup_old_conversations() == 3
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# conversation_exists
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestConversationExists:
+
+    def test_returns_true_for_existing_conversation(self):
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        assert cm.conversation_exists(conv_id) is True
+
+    def test_returns_false_for_nonexistent_id(self):
+        cm = ConversationManager()
+        assert cm.conversation_exists("conv_doesnotexist") is False
+
+    def test_returns_false_after_cleanup_removes_conversation(self):
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        cm._conversations[conv_id]["last_accessed"] = old_time
+        cm.cleanup_old_conversations()
+        assert cm.conversation_exists(conv_id) is False
+
+    def test_does_not_update_last_accessed(self):
+        cm = ConversationManager()
+        conv_id = cm.create_conversation()
+        before = cm._conversations[conv_id]["last_accessed"]
+        cm.conversation_exists(conv_id)
+        after = cm._conversations[conv_id]["last_accessed"]
+        assert before == after

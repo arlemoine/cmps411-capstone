@@ -24,7 +24,6 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from conversation_manager import ConversationManager
 from models import (
     ConversationHistoryResponse,
     ErrorResponse,
@@ -48,6 +47,9 @@ from observability import (
     stage_timer_start,
 )
 from auth import UserPrincipal, get_current_user
+from repositories.base import ConversationNotFoundError
+from repositories.in_memory import InMemoryConversationRepository
+from services.conversation_service import ConversationService
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
@@ -107,8 +109,6 @@ def _rate_limit_key(request: Request) -> str:
 
 limiter = Limiter(key_func=_rate_limit_key)
 
-conversation_manager = ConversationManager()
-
 
 def _resolve_request_id(request: Request) -> str:
     """Resolve request_id from headers, falling back to a generated value."""
@@ -139,11 +139,11 @@ def _attach_debug_observability(
 # ── Startup / Lifespan ────────────────────────────────────────────
 
 
-async def _cleanup_loop() -> None:
+async def _cleanup_loop(app: FastAPI) -> None:
     """Evict expired conversations every 15 minutes."""
     while True:
         await asyncio.sleep(15 * 60)
-        removed = conversation_manager.cleanup_old_conversations()
+        removed = await app.state.conversation_repo.cleanup_old_conversations()
         if removed:
             logger.info("Cleaned up %d expired conversation(s)", removed)
 
@@ -244,9 +244,10 @@ async def lifespan(app: FastAPI):
         else:
             logger.info("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
 
+    app.state.conversation_repo = InMemoryConversationRepository()
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
-    _cleanup_task = asyncio.create_task(_cleanup_loop())
+    _cleanup_task = asyncio.create_task(_cleanup_loop(app))
     try:
         yield
     finally:
@@ -351,6 +352,25 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
     logger.exception("Unhandled exception: %s", exc)
     return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
+# ── Dependencies ─────────────────────────────────────────────────
+
+
+def get_conversation_service(
+    request: Request,
+    user: UserPrincipal = Depends(get_current_user),
+) -> ConversationService:
+    """Build a per-request ConversationService bound to the authenticated user.
+
+    The service uses user.sub as the user identity for ownership checks. PR C
+    will change this to user.user_id once get_current_user resolves the internal
+    UUID, but the service and repository interfaces are unchanged.
+    """
+    return ConversationService(
+        repo=request.app.state.conversation_repo,
+        user_id=user.sub,
+    )
+
+
 # ── Routes ────────────────────────────────────────────────────────
 
 
@@ -387,6 +407,7 @@ async def query_endpoint(
     request: Request,
     body: QueryRequest,
     user: UserPrincipal = Depends(get_current_user),
+    service: ConversationService = Depends(get_conversation_service),
 ) -> QueryResponse | JSONResponse:
     """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
     obs_config = getattr(
@@ -461,12 +482,14 @@ async def query_endpoint(
             ),
         )
 
-    conv_id = body.conversation_id or conversation_manager.create_conversation()
-    set_conversation_id(conv_id)
-
     try:
-        history = conversation_manager.get_history(conv_id)
-    except ValueError:
+        if body.conversation_id is None:
+            conv_id = await service.create_conversation()
+            history = []
+        else:
+            conv_id = body.conversation_id
+            history = await service.get_history(conv_id)
+    except ConversationNotFoundError:
         _emit_query_completion("error", 404, error_class="ConversationNotFound")
         return JSONResponse(
             status_code=404,
@@ -475,6 +498,7 @@ async def query_endpoint(
                 include_debug_events=include_debug_events,
             ),
         )
+    set_conversation_id(conv_id)
 
     try:
         result = await router.process(body.query, history)
@@ -529,17 +553,23 @@ async def query_endpoint(
             ),
         )
 
-    # Persist the conversation with the new query and response
-    # Note that the request is added only after a successful 
-    # response from the router so we dont save failed queries
+    # Persist the conversation with the new query and response.
+    # Messages are added only after a successful response so failed queries
+    # are not saved. Persistence failures are logged but do not suppress the
+    # already-computed LLM response — the caller still receives a 200.
     result.conversation_id = conv_id
-    conversation_manager.add_message(conv_id, "user", body.query)
-    conversation_manager.add_message(
-        conv_id,
-        "assistant",
-        result.response,
-        sources=[s.model_dump() for s in result.sources],
-    )
+    try:
+        await service.add_message(conv_id, "user", body.query)
+        await service.add_message(
+            conv_id,
+            "assistant",
+            result.response,
+            sources=[s.model_dump() for s in result.sources],
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to persist messages for conversation %s: %s", conv_id, exc
+        )
 
     _emit_query_completion("success", 200)
     if include_debug_events:
@@ -564,13 +594,14 @@ async def get_conversation(
     request: Request,
     conversation_id: str,
     user: UserPrincipal = Depends(get_current_user),
+    service: ConversationService = Depends(get_conversation_service),
 ) -> ConversationHistoryResponse:
     """Retrieve conversation history by ID."""
     if not _CONV_ID_RE.match(conversation_id):
         raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>")
     try:
-        messages = conversation_manager.get_history(conversation_id)
-    except ValueError:
+        messages = await service.get_history(conversation_id)
+    except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return ConversationHistoryResponse(
         conversation_id=conversation_id,
