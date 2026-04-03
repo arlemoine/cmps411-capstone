@@ -119,7 +119,7 @@ POST /api/query
 **Request Headers:**
 
 ```text
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
@@ -128,7 +128,7 @@ Content-Type: application/json
 ```json
 {
   "query": "What is patient 12345's current blood pressure?",
-  "conversation_id": "conv_abc123xyz"  // Optional - auto-generated if omitted
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"  // Optional - auto-generated if omitted
 }
 ```
 
@@ -141,7 +141,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "According to current clinical guidelines, a blood pressure reading below 120/80 mmHg is considered normal for adults [1].",
   "sources": [
     {
@@ -159,7 +159,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg, recorded on January 15, 2024 [1].",
   "sources": [
     {
@@ -180,7 +180,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg [1]. According to current clinical guidelines, this is within the normal range for adults [2].",
   "sources": [
     {
@@ -208,7 +208,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "I couldn't find specific information about that. Could you please rephrase your question or provide more details?",
   "sources": []
 }
@@ -229,7 +229,7 @@ Upstream failures (500, 502) include `conversation_id` so the client can retry o
 ```json
 {
   "error": "Upstream AI service error",
-  "conversation_id": "conv_abc123xyz"
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 }
 ```
 
@@ -260,7 +260,7 @@ GET /api/conversation/{conversation_id}
 **Request Headers:**
 
 ```http
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 ```
 
 **Path Parameters:**
@@ -271,7 +271,7 @@ X-API-Key: your-api-key-here
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "messages": [
     {
       "role": "user",
@@ -342,7 +342,7 @@ X-API-Key: your-api-key-here
 
 3. Orchestrator → Frontend Response
    {
-     "conversation_id": "conv_abc123",
+     "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
      "response": "Yes, patient 123 meets the criteria [1][2]...",
      "sources": [...]
    }
@@ -528,7 +528,7 @@ curl -X POST http://localhost:8080/api/query \
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"query": "What are the symptoms?", "conversation_id": "conv_abc123"}'
+  -d '{"query": "What are the symptoms?", "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"}'
 
 # Test 4: Patient data query
 curl -X POST http://localhost:8080/api/query \
@@ -543,7 +543,7 @@ curl -X POST http://localhost:8080/api/query \
   -d '{"query": ""}'
 
 # Test 6: Get conversation history
-curl http://localhost:8080/api/conversation/conv_abc123 \
+curl http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
   -H "Authorization: Bearer $TOKEN"
 
 # Test 7: Get non-existent conversation (should return 404)
@@ -595,7 +595,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 
 ## Notes
 
-- **Conversation storage**: In-memory only. Conversations are lost when container restarts.
+- **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
 - **Rate limiting**: 20 requests per minute per user (keyed by JWT `sub` claim). Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources

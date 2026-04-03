@@ -79,10 +79,14 @@ class TestQueryEndpointBehaviour:
         assert "sources" in body
 
     def test_query_returns_valid_conversation_id(self, query_client):
-        """The returned conversation_id matches the conv_<12 hex> format."""
+        """The returned conversation_id is a UUID."""
         response = query_client.post("/api/query", json={"query": "What is diabetes?"})
         conv_id = response.json()["conversation_id"]
-        assert re.match(r"^conv_[a-z0-9]{12}$", conv_id), f"Unexpected conv_id: {conv_id!r}"
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            conv_id,
+            re.IGNORECASE,
+        ), f"Unexpected conv_id: {conv_id!r}"
 
     def test_query_response_has_sources_list(self, query_client):
         """The sources field is a list (may be empty)."""
@@ -93,7 +97,12 @@ class TestQueryEndpointBehaviour:
         """Omitting conversation_id generates a fresh conversation."""
         response = query_client.post("/api/query", json={"query": "What is diabetes?"})
         assert response.status_code == 200
-        assert response.json()["conversation_id"].startswith("conv_")
+        conv_id = response.json()["conversation_id"]
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            conv_id,
+            re.IGNORECASE,
+        )
 
     def test_query_continues_existing_conversation(self, query_client):
         """Providing an existing conversation_id returns the same id."""
@@ -116,7 +125,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_502_on_mcp_error(self, query_client, mock_router):
         """An MCPServiceError from the router results in HTTP 502 with conversation_id."""
@@ -127,7 +136,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_502_on_router_error(self, query_client, mock_router):
         """A QueryRouterError from the router results in HTTP 502 with conversation_id."""
@@ -138,7 +147,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_500_with_conversation_id_on_unexpected_error(self, query_client, mock_router):
         """An unexpected exception returns 500 with conversation_id preserved."""
@@ -149,7 +158,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
 
 # ── Input validation tests (use plain client — no router needed) ──────────────

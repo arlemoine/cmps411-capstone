@@ -23,9 +23,11 @@ class TestCreateConversation:
     def test_id_matches_expected_format(self):
         cm = ConversationManager()
         conv_id = cm.create_conversation()
-        assert re.match(r"^conv_[a-z0-9]{12}$", conv_id), (
-            f"ID does not match expected format: {conv_id!r}"
-        )
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            conv_id,
+            re.IGNORECASE,
+        ), f"ID does not match expected format: {conv_id!r}"
 
     def test_each_id_is_unique(self):
         cm = ConversationManager()
