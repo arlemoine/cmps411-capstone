@@ -1,0 +1,313 @@
+"""
+Unit tests for InMemoryConversationRepository.
+
+Tests cover ownership enforcement, delegation to ConversationManager,
+cleanup synchronisation between _owner_map and CM, and TOCTOU resilience.
+"""
+
+import re
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+
+from repositories.base import ConversationNotFoundError
+from repositories.in_memory import InMemoryConversationRepository
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+_CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
+
+USER_A = "user-sub-aaa"
+USER_B = "user-sub-bbb"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# create_conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestCreateConversation:
+
+    @pytest.mark.asyncio
+    async def test_returns_conv_format_id(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        assert _CONV_ID_RE.match(conv_id), f"Unexpected ID format: {conv_id}"
+
+    @pytest.mark.asyncio
+    async def test_two_calls_return_different_ids(self):
+        repo = InMemoryConversationRepository()
+        id1 = await repo.create_conversation(USER_A)
+        id2 = await repo.create_conversation(USER_A)
+        assert id1 != id2
+
+    @pytest.mark.asyncio
+    async def test_owner_can_get_history(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        history = await repo.get_history(conv_id, USER_A)
+        assert history == []
+
+    @pytest.mark.asyncio
+    async def test_different_user_gets_none(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        result = await repo.get_history(conv_id, USER_B)
+        assert result is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# get_history — own conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestGetHistoryOwnConversation:
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_for_new_conversation(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        assert await repo.get_history(conv_id, USER_A) == []
+
+    @pytest.mark.asyncio
+    async def test_returns_messages_after_add_message(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "hello")
+        history = await repo.get_history(conv_id, USER_A)
+        assert len(history) == 1
+        assert history[0]["role"] == "user"
+        assert history[0]["content"] == "hello"
+
+    @pytest.mark.asyncio
+    async def test_returns_copy_not_reference(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "hello")
+        history1 = await repo.get_history(conv_id, USER_A)
+        history1.clear()
+        history2 = await repo.get_history(conv_id, USER_A)
+        assert len(history2) == 1, "Mutating returned list must not affect the store"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# get_history — access control
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestGetHistoryAccessControl:
+
+    @pytest.mark.asyncio
+    async def test_different_user_returns_none(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "secret")
+        result = await repo.get_history(conv_id, USER_B)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_id_returns_none(self):
+        repo = InMemoryConversationRepository()
+        result = await repo.get_history("conv_nonexistent1", USER_A)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_cross_user_and_nonexistent_indistinguishable(self):
+        """Non-enumerating: both cases return None, not different values."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        cross_user_result = await repo.get_history(conv_id, USER_B)
+        missing_result = await repo.get_history("conv_doesnotexist", USER_B)
+        assert cross_user_result is None
+        assert missing_result is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# add_message — own conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestAddMessageOwnConversation:
+
+    @pytest.mark.asyncio
+    async def test_message_appears_in_history(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "hi there")
+        history = await repo.get_history(conv_id, USER_A)
+        assert history[0]["content"] == "hi there"
+
+    @pytest.mark.asyncio
+    async def test_empty_content_raises_value_error_not_not_found(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with pytest.raises(ValueError):
+            await repo.add_message(conv_id, USER_A, "user", "   ")
+
+    @pytest.mark.asyncio
+    async def test_invalid_role_raises_value_error_not_not_found(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with pytest.raises(ValueError):
+            await repo.add_message(conv_id, USER_A, "system", "hello")
+
+    @pytest.mark.asyncio
+    async def test_validation_errors_are_not_conversation_not_found(self):
+        """ValueError (validation) and ConversationNotFoundError must be distinct."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with pytest.raises(ValueError) as exc_info:
+            await repo.add_message(conv_id, USER_A, "user", "")
+        assert not isinstance(exc_info.value, ConversationNotFoundError)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# add_message — access control
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestAddMessageAccessControl:
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_conv_raises_conversation_not_found(self):
+        repo = InMemoryConversationRepository()
+        with pytest.raises(ConversationNotFoundError):
+            await repo.add_message("conv_nonexistent1", USER_A, "user", "hi")
+
+    @pytest.mark.asyncio
+    async def test_other_users_conv_raises_conversation_not_found(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with pytest.raises(ConversationNotFoundError):
+            await repo.add_message(conv_id, USER_B, "user", "hi")
+
+    @pytest.mark.asyncio
+    async def test_cross_user_and_nonexistent_indistinguishable(self):
+        """Non-enumerating: both raise the same exception type."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with pytest.raises(ConversationNotFoundError):
+            await repo.add_message(conv_id, USER_B, "user", "hi")
+        with pytest.raises(ConversationNotFoundError):
+            await repo.add_message("conv_doesnotexist", USER_A, "user", "hi")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# cleanup_old_conversations
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestCleanupOldConversations:
+
+    @pytest.mark.asyncio
+    async def test_returns_zero_when_nothing_expired(self):
+        repo = InMemoryConversationRepository()
+        await repo.create_conversation(USER_A)
+        assert await repo.cleanup_old_conversations() == 0
+
+    @pytest.mark.asyncio
+    async def test_removes_expired_conversation_from_owner_map(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        # Force expiry by back-dating last_accessed in the underlying CM
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        repo._cm._conversations[conv_id]["last_accessed"] = old_time
+
+        removed = await repo.cleanup_old_conversations()
+        assert removed == 1
+        # Owner_map entry purged: get_history must return None
+        assert await repo.get_history(conv_id, USER_A) is None
+
+    @pytest.mark.asyncio
+    async def test_preserves_recent_conversations(self):
+        repo = InMemoryConversationRepository()
+        fresh_id = await repo.create_conversation(USER_A)
+        stale_id = await repo.create_conversation(USER_B)
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        repo._cm._conversations[stale_id]["last_accessed"] = old_time
+
+        await repo.cleanup_old_conversations()
+        assert await repo.get_history(fresh_id, USER_A) == []
+
+    @pytest.mark.asyncio
+    async def test_returns_correct_removal_count(self):
+        repo = InMemoryConversationRepository()
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        for _ in range(3):
+            conv_id = await repo.create_conversation(USER_A)
+            repo._cm._conversations[conv_id]["last_accessed"] = old_time
+
+        assert await repo.cleanup_old_conversations() == 3
+
+    @pytest.mark.asyncio
+    async def test_add_message_to_expired_conv_raises_not_found(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        repo._cm._conversations[conv_id]["last_accessed"] = old_time
+        await repo.cleanup_old_conversations()
+
+        with pytest.raises(ConversationNotFoundError):
+            await repo.add_message(conv_id, USER_A, "user", "late message")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TOCTOU resilience
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestTOCTOUResilientGetHistory:
+    """
+    If cleanup runs between the owner_map check and the CM get_history call
+    (possible when running in the asyncio event loop), get_history must return
+    None rather than propagating a ValueError.
+    """
+
+    @pytest.mark.asyncio
+    async def test_returns_none_when_cm_evicts_between_checks(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        # Simulate CM evicting the conversation after owner_map check
+        with patch.object(
+            repo._cm, "get_history", side_effect=ValueError("Conversation not found")
+        ):
+            result = await repo.get_history(conv_id, USER_A)
+        assert result is None
+
+
+class TestTOCTOUResilientAddMessage:
+    """
+    If cleanup evicts a conversation between the owner_map check and the CM
+    add_message call, add_message must raise ConversationNotFoundError rather
+    than propagating a raw ValueError or returning silently.
+    """
+
+    @pytest.mark.asyncio
+    async def test_raises_conversation_not_found_when_cm_evicts_between_checks(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        # Simulate CM evicting the conversation after the owner_map check passes
+        with patch.object(
+            repo._cm,
+            "add_message",
+            side_effect=ValueError(f"Conversation {conv_id!r} not found"),
+        ):
+            with pytest.raises(ConversationNotFoundError):
+                await repo.add_message(conv_id, USER_A, "user", "late message")
+
+    @pytest.mark.asyncio
+    async def test_validation_value_error_is_not_converted_to_not_found(self):
+        """A genuine validation failure (e.g. invalid role) must still raise ValueError."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        with patch.object(
+            repo._cm,
+            "add_message",
+            side_effect=ValueError("Invalid role 'system'"),
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                await repo.add_message(conv_id, USER_A, "system", "hello")
+            assert not isinstance(exc_info.value, ConversationNotFoundError)

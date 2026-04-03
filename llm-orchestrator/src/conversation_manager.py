@@ -80,6 +80,14 @@ class ConversationManager:
         self._conversations[conv_id]["last_accessed"] = datetime.now(timezone.utc)
         return list(self._conversations[conv_id]["messages"])
 
+    def conversation_exists(self, conv_id: str) -> bool:
+        """Return True if conv_id is currently held in memory.
+
+        Does not update last_accessed. Safe to call from cleanup logic
+        without affecting TTL expiry behaviour.
+        """
+        return conv_id in self._conversations
+
     def cleanup_old_conversations(self) -> int:
         """Remove conversations not accessed within TTL_HOURS.
 

@@ -9,7 +9,9 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 
+from auth import UserPrincipal, get_current_user
 from models import QueryResponse, Source
+from repositories.in_memory import InMemoryConversationRepository
 from services.bedrock_service import BedrockServiceError
 from services.mcp_service import MCPServiceError
 from services.query_router import QueryRouterError
@@ -42,14 +44,20 @@ def mock_router():
 def query_client(client, mock_router):
     """TestClient with app.state.query_router replaced by a mock.
 
-    Builds on the existing dev-mode 'client' fixture from conftest.py and
-    injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
+    Builds on the existing 'client' fixture from conftest.py (User A, sub=test-sub-abc123)
+    and injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
+    Also installs a fresh InMemoryConversationRepository so each test starts
+    with an empty, isolated conversation store.
     """
     from main import app
 
+    prior_router = getattr(app.state, "query_router", None)
+    prior_repo = getattr(app.state, "conversation_repo", None)
     app.state.query_router = mock_router
+    app.state.conversation_repo = InMemoryConversationRepository()
     yield client
-    app.state.query_router = None
+    app.state.query_router = prior_router
+    app.state.conversation_repo = prior_repo
 
 
 # ── Behaviour tests (require query_client) ────────────────────────────────────
@@ -167,6 +175,39 @@ class TestQueryEndpointValidation:
     def test_requires_auth(self, auth_client):
         response = auth_client.post("/api/query", json={"query": "What is diabetes?"})
         assert response.status_code == 401
+
+
+class TestCrossUserOwnership:
+    """Conversation ownership is enforced — one user cannot access another's conversation."""
+
+    def test_cross_user_conv_id_returns_404(self, query_client, mock_router):
+        """User B providing User A's conversation_id receives 404, not 200 or 403."""
+        from main import app
+
+        # User A creates a conversation
+        first = query_client.post("/api/query", json={"query": "What is diabetes?"})
+        assert first.status_code == 200
+        conv_id_a = first.json()["conversation_id"]
+
+        # Override get_current_user to return a different principal (User B)
+        user_b = UserPrincipal(sub="test-sub-user-b")
+        app.dependency_overrides[get_current_user] = lambda: user_b
+        try:
+            with TestClient(app) as user_b_client:
+                response = user_b_client.post(
+                    "/api/query",
+                    json={"query": "Follow-up", "conversation_id": conv_id_a},
+                )
+        finally:
+            # Remove the User B override. The conftest 'client' fixture re-installs
+            # the User A override for any subsequent test that requests it.
+            app.dependency_overrides.pop(get_current_user, None)
+
+        assert response.status_code == 404
+        body = response.json()
+        assert "error" in body
+        # Must not reveal that the conversation belongs to another user
+        assert "403" not in str(body)
 
 
 @pytest.mark.asyncio
