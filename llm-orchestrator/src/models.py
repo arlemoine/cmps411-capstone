@@ -19,8 +19,8 @@ class QueryRequest(BaseModel):
     query: str = Field(..., min_length=1, description="The user's question")
     conversation_id: Optional[str] = Field(
         None,
-        pattern=r"^conv_[a-z0-9]{12}$",
-        description="Optional conversation ID for multi-turn conversations",
+        pattern=r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        description="Optional conversation ID (UUID) for multi-turn conversations",
     )
 
 

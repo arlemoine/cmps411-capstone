@@ -1,7 +1,7 @@
 """
 In-memory conversation store for multi-turn query sessions.
 
-Conversations are keyed by a generated ID (format: conv_<12 hex chars>).
+Conversations are keyed by a generated ID (UUID format).
 Each entry holds an ordered message list and a last-accessed timestamp
 used for TTL-based cleanup.
 """
@@ -25,8 +25,8 @@ class ConversationManager:
     # ── Public API ────────────────────────────────────────────────────
 
     def create_conversation(self) -> str:
-        """Create a new conversation and return its ID (conv_<12 hex chars>)."""
-        conv_id = f"conv_{uuid.uuid4().hex[:12]}"
+        """Create a new conversation and return its ID (UUID format)."""
+        conv_id = str(uuid.uuid4())
         self._conversations[conv_id] = {
             "messages": [],
             "last_accessed": datetime.now(timezone.utc),

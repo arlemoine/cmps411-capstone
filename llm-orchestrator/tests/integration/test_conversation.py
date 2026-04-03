@@ -10,13 +10,18 @@ _USER_A_SUB = "test-sub-abc123"
 _USER_B_SUB = "test-sub-user-b"
 
 
-def _seed_conversation(app, user_id: str, content: str) -> str:
-    """Synchronously create a conversation owned by user_id via the repo.
+def _seed_conversation(app, cognito_sub: str, content: str) -> str:
+    """Synchronously provision a user and create a conversation via the repo.
+
+    Resolves the internal users.id for cognito_sub (JIT-provisioning on first
+    call) before seeding, so the repo receives a valid UUID as user_id.
 
     Uses asyncio.run() so sync tests can set up async repo state without
     requiring the test itself to be async.
     """
     async def _create():
+        from main import _provision_user
+        user_id = await _provision_user(app.state.db_pool, cognito_sub)
         conv_id = await app.state.conversation_repo.create_conversation(user_id)
         await app.state.conversation_repo.add_message(
             conv_id, user_id, "user", content
@@ -29,14 +34,14 @@ def _seed_conversation(app, user_id: str, content: str) -> str:
 class TestGetConversation:
 
     def test_valid_format_nonexistent_returns_404(self, client):
-        response = client.get("/api/conversation/conv_abc123xyz012")
+        response = client.get("/api/conversation/00000000-0000-0000-0000-000000000001")
         assert response.status_code == 404
 
     def test_invalid_format_returns_400(self, client):
         response = client.get("/api/conversation/not_a_valid_id")
         assert response.status_code == 400
 
-    def test_uppercase_id_returns_400(self, client):
+    def test_non_uuid_format_returns_400(self, client):
         response = client.get("/api/conversation/conv_ABC123xyz012")
         assert response.status_code == 400
 
@@ -57,7 +62,7 @@ class TestGetConversation:
 
     def test_404_response_has_error_field(self, client):
         """Error responses use the spec's 'error' key."""
-        data = client.get("/api/conversation/conv_abc123xyz012").json()
+        data = client.get("/api/conversation/00000000-0000-0000-0000-000000000001").json()
         assert "error" in data
 
 

@@ -18,7 +18,10 @@ from repositories.in_memory import InMemoryConversationRepository
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-_CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
+_CONV_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 
 USER_A = "user-sub-aaa"
 USER_B = "user-sub-bbb"
@@ -32,7 +35,7 @@ USER_B = "user-sub-bbb"
 class TestCreateConversation:
 
     @pytest.mark.asyncio
-    async def test_returns_conv_format_id(self):
+    async def test_returns_uuid_format_id(self):
         repo = InMemoryConversationRepository()
         conv_id = await repo.create_conversation(USER_A)
         assert _CONV_ID_RE.match(conv_id), f"Unexpected ID format: {conv_id}"

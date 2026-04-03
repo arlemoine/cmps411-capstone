@@ -13,7 +13,7 @@ from repositories.base import ConversationNotFoundError
 from services.conversation_service import ConversationService
 
 USER_ID = "user-sub-test"
-CONV_ID = "conv_abc123def456"
+CONV_ID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 
 
 def _make_service(repo: MagicMock) -> ConversationService:

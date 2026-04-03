@@ -19,8 +19,8 @@ class TestQueryRequest:
         assert req.conversation_id is None
 
     def test_valid_query_with_conversation_id(self):
-        req = QueryRequest(query="Follow up question", conversation_id="conv_abc123xyz012")
-        assert req.conversation_id == "conv_abc123xyz012"
+        req = QueryRequest(query="Follow up question", conversation_id="3fa85f64-5717-4562-b3fc-2c963f66afa6")
+        assert req.conversation_id == "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 
     def test_empty_query_raises(self):
         with pytest.raises(ValidationError):
@@ -31,14 +31,14 @@ class TestQueryRequest:
             QueryRequest()
 
     def test_invalid_conversation_id_pattern_raises(self):
-        """Each of these violates the ^conv_[a-z0-9]{12}$ pattern in a different way."""
+        """Each of these violates the UUID pattern in a different way."""
         invalid_ids = [
-            "CONV_abc123xyz012",    # uppercase prefix
-            "conv_ABC123xyz012",    # uppercase hex chars
-            "conv_short",           # too short
-            "conv_toolongbyalot",   # too long
-            "notconv_abc123xyz012", # wrong prefix
-            "conv_abc123xyz!@",     # special characters
+            "conv_abc123xyz012",    # old conv_ format
+            "not-a-uuid",           # wrong structure
+            "3fa85f64-5717-4562-b3fc",  # too short
+            "3fa85f64-5717-4562-b3fc-2c963f66afa6-extra",  # too long
+            "zzzzzzzz-5717-4562-b3fc-2c963f66afa6",  # non-hex chars
+            "3fa85f645717-4562-b3fc-2c963f66afa6",   # missing separator
         ]
         for bad_id in invalid_ids:
             with pytest.raises(ValidationError):

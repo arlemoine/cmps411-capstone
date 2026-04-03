@@ -9,6 +9,7 @@ directory and all subdirectories.
 
 import os
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
 
 
@@ -31,7 +32,36 @@ def set_cognito_env():
     os.environ.setdefault("COGNITO_REGION", "us-east-1")
     os.environ.setdefault("COGNITO_USER_POOL_ID", "us-east-1_TestPool")
     os.environ.setdefault("COGNITO_CLIENT_ID", "test-client-id")
+    os.environ.setdefault("USER_DB_URL", "postgresql://dev:devpass@database:5432/user_data")
     yield
+
+
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def clean_test_users():
+    """Remove user/conversation rows created during the test session.
+
+    Runs after all tests complete. Targets rows provisioned under test subs
+    (which use the 'test-' prefix) so production data is never affected.
+    Cascades: deleting from user_identities orphans users rows, which are
+    then cleaned up by the second DELETE.
+
+    async fixture avoids asyncio.run() which raises RuntimeError when called
+    inside an already-running event loop (asyncio_mode = auto in pytest.ini).
+    """
+    yield
+
+    from main import app
+    pool = getattr(app.state, "db_pool", None)
+    if pool:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM user_identities "
+                "WHERE provider = 'cognito' AND provider_user_id LIKE 'test-%'"
+            )
+            await conn.execute(
+                "DELETE FROM users "
+                "WHERE id NOT IN (SELECT user_id FROM user_identities)"
+            )
 
 
 @pytest.fixture

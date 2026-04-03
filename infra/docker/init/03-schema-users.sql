@@ -24,9 +24,12 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- Users table - YOUR internal source of truth
 -- This ID is stable and never changes, regardless of auth provider changes
+-- email is nullable: Cognito access tokens carry no email claim by default.
+-- Cognito-authenticated users are provisioned via user_identities (sub lookup).
+-- Email can be populated separately via a profile update when available.
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    email VARCHAR(255) NOT NULL UNIQUE,
+    email VARCHAR(255) UNIQUE,
     username VARCHAR(100),
     display_name VARCHAR(100),
     theme_preference VARCHAR(10) DEFAULT 'light' CHECK (theme_preference IN ('light', 'dark', 'auto')),

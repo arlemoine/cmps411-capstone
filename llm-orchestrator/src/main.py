@@ -6,6 +6,7 @@ Real query processing logic is added in subsequent implementation chunks.
 """
 
 import asyncio
+import asyncpg
 import base64
 import hashlib
 import json
@@ -48,7 +49,7 @@ from observability import (
 )
 from auth import UserPrincipal, get_current_user
 from repositories.base import ConversationNotFoundError
-from repositories.in_memory import InMemoryConversationRepository
+from repositories.postgres_conversation_repo import PostgresConversationRepository
 from services.conversation_service import ConversationService
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
@@ -59,7 +60,10 @@ from services.rag_service import RAGService, RAGServiceError
 
 VERSION = "0.1.0"
 
-_CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
+_CONV_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 _REQUEST_ID_HEADER = "X-Request-ID"
 _TRACE_ID_HEADER = "X-Trace-ID"
 _UNHANDLED_EXCEPTION_DIMENSION = "UnhandledException"
@@ -244,7 +248,35 @@ async def lifespan(app: FastAPI):
         else:
             logger.info("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
 
-    app.state.conversation_repo = InMemoryConversationRepository()
+    user_db_url = os.getenv("USER_DB_URL", "")
+    if not user_db_url:
+        raise RuntimeError(
+            "USER_DB_URL is required. "
+            "Set it to the user_data PostgreSQL connection string."
+        )
+
+    _pool_min = int(os.getenv("DB_POOL_MIN_SIZE", "2"))
+    _pool_max = int(os.getenv("DB_POOL_SIZE", "10"))
+    _pool_timeout = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+
+    try:
+        db_pool = await asyncpg.create_pool(
+            user_db_url,
+            min_size=_pool_min,
+            max_size=_pool_max,
+            command_timeout=_pool_timeout,
+        )
+    except Exception as exc:
+        raise RuntimeError("USER_DB_URL is set but connection failed") from exc
+
+    app.state.db_pool = db_pool
+    logger.info(
+        "PostgreSQL pool connected (user_data, min=%d, max=%d, cmd_timeout=%ds)",
+        _pool_min, _pool_max, _pool_timeout,
+    )
+
+    app.state.conversation_repo = PostgresConversationRepository(db_pool)
+    logger.info("Conversation repo: PostgreSQL (persistent)")
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
     _cleanup_task = asyncio.create_task(_cleanup_loop(app))
@@ -257,6 +289,8 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         await app.state.mcp_service.close()
+        await db_pool.close()
+        logger.info("PostgreSQL pool closed")
 
     logger.info("LLM Orchestrator shutting down")
 
@@ -355,19 +389,80 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
 # ── Dependencies ─────────────────────────────────────────────────
 
 
+def get_db_pool(request: Request):
+    """Return the asyncpg pool from app.state."""
+    return request.app.state.db_pool
+
+
+async def _provision_user(pool, cognito_sub: str) -> str:
+    """Resolve or JIT-provision the internal users.id for a Cognito sub.
+
+    Lookup: user_identities(provider='cognito', provider_user_id=sub).
+    sub is the canonical identity key — immutable, never changes.
+
+    First-login concurrency: pg_advisory_xact_lock serializes concurrent
+    first-login requests for the same sub within the transaction. Two
+    simultaneous first-logins both acquire the lock sequentially; the second
+    finds the row inserted by the first and returns immediately. No duplicate
+    users rows, no constraint violations.
+
+    users.email is NULL for Cognito users — access tokens carry no email claim
+    (see auth.py module docstring). Email can be populated via a separate
+    profile update when needed.
+    """
+    async with pool.acquire() as conn:
+        # Fast path: no transaction for returning users
+        existing = await conn.fetchval(
+            "SELECT user_id FROM user_identities "
+            "WHERE provider = 'cognito' AND provider_user_id = $1",
+            cognito_sub,
+        )
+        if existing is not None:
+            return str(existing)
+
+        async with conn.transaction():
+            # Advisory lock on sub hash — serializes concurrent first-logins
+            # for this sub only. Transaction-scoped: releases on commit/rollback.
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext($1))",
+                f"provision:{cognito_sub}",
+            )
+            # Re-check after acquiring lock
+            existing = await conn.fetchval(
+                "SELECT user_id FROM user_identities "
+                "WHERE provider = 'cognito' AND provider_user_id = $1",
+                cognito_sub,
+            )
+            if existing is not None:
+                return str(existing)
+
+            user_id = await conn.fetchval(
+                "INSERT INTO users DEFAULT VALUES RETURNING id"
+            )
+            await conn.execute(
+                "INSERT INTO user_identities (user_id, provider, provider_user_id) "
+                "VALUES ($1, 'cognito', $2)",
+                user_id, cognito_sub,
+            )
+    return str(user_id)
+
+
+async def get_resolved_user_id(
+    user: UserPrincipal = Depends(get_current_user),
+    db_pool=Depends(get_db_pool),
+) -> str:
+    """Resolve Cognito sub to internal users.id, JIT-provisioning on first login."""
+    return await _provision_user(db_pool, user.sub)
+
+
 def get_conversation_service(
     request: Request,
-    user: UserPrincipal = Depends(get_current_user),
+    user_id: str = Depends(get_resolved_user_id),
 ) -> ConversationService:
-    """Build a per-request ConversationService bound to the authenticated user.
-
-    The service uses user.sub as the user identity for ownership checks. PR C
-    will change this to user.user_id once get_current_user resolves the internal
-    UUID, but the service and repository interfaces are unchanged.
-    """
+    """Build a per-request ConversationService bound to the authenticated user."""
     return ConversationService(
         repo=request.app.state.conversation_repo,
-        user_id=user.sub,
+        user_id=user_id,
     )
 
 
@@ -406,7 +501,6 @@ async def health_check() -> HealthResponse:
 async def query_endpoint(
     request: Request,
     body: QueryRequest,
-    user: UserPrincipal = Depends(get_current_user),
     service: ConversationService = Depends(get_conversation_service),
 ) -> QueryResponse | JSONResponse:
     """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
@@ -593,12 +687,11 @@ async def query_endpoint(
 async def get_conversation(
     request: Request,
     conversation_id: str,
-    user: UserPrincipal = Depends(get_current_user),
     service: ConversationService = Depends(get_conversation_service),
 ) -> ConversationHistoryResponse:
     """Retrieve conversation history by ID."""
     if not _CONV_ID_RE.match(conversation_id):
-        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>")
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected UUID.")
     try:
         messages = await service.get_history(conversation_id)
     except ConversationNotFoundError:

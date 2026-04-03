@@ -1,13 +1,12 @@
 """
 In-memory conversation repository.
 
-Transitional, single-process adapter that delegates storage to ConversationManager
+Single-process adapter that delegates storage to ConversationManager
 and adds ownership tracking via an internal owner map.
 
-All conversation state is lost on process restart. This is intentional —
-this adapter preserves current behaviour while PR C adds a PostgreSQL-backed
-repository. PR C will introduce conditional selection: when USER_DB_URL is set
-the app uses the Postgres adapter; when absent it falls back to this adapter.
+All conversation state is lost on process restart. This adapter is
+retained for test fixture injection only — it is not used at runtime.
+The production runtime uses PostgresConversationRepository exclusively.
 """
 
 from conversation_manager import ConversationManager

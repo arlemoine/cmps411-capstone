@@ -8,13 +8,13 @@ class TestAuthentication:
 
     def test_missing_authorization_header_returns_401(self, auth_client):
         """Requests with no Authorization header must be rejected with 401."""
-        response = auth_client.get("/api/conversation/conv_abc123xyz012")
+        response = auth_client.get("/api/conversation/00000000-0000-0000-0000-000000000001")
         assert response.status_code == 401
 
     def test_non_bearer_scheme_returns_401(self, auth_client):
         """Basic auth or other non-Bearer schemes must not be accepted."""
         response = auth_client.get(
-            "/api/conversation/conv_abc123xyz012",
+            "/api/conversation/00000000-0000-0000-0000-000000000001",
             headers={"Authorization": "Basic dXNlcjpwYXNz"},
         )
         assert response.status_code == 401
@@ -22,14 +22,14 @@ class TestAuthentication:
     def test_malformed_bearer_token_returns_401(self, auth_client):
         """A Bearer token that is not a valid JWT must be rejected."""
         response = auth_client.get(
-            "/api/conversation/conv_abc123xyz012",
+            "/api/conversation/00000000-0000-0000-0000-000000000001",
             headers={"Authorization": "Bearer this-is-not-a-jwt"},
         )
         assert response.status_code == 401
 
     def test_401_response_has_error_field_not_detail(self, auth_client):
         """401 responses must use the spec's {"error": "..."} shape, not FastAPI's {"detail": "..."}."""
-        response = auth_client.get("/api/conversation/conv_abc123xyz012")
+        response = auth_client.get("/api/conversation/00000000-0000-0000-0000-000000000001")
         assert response.status_code == 401
         body = response.json()
         assert "error" in body
@@ -47,7 +47,7 @@ class TestAuthentication:
         fake_token = f"Bearer {header}.payload.signature"
 
         response = auth_client.get(
-            "/api/conversation/conv_abc123xyz012",
+            "/api/conversation/00000000-0000-0000-0000-000000000001",
             headers={"Authorization": fake_token},
         )
         assert response.status_code == 401
@@ -57,9 +57,9 @@ class TestAuthentication:
 
     def test_authenticated_request_is_accepted(self, client):
         """With a valid (overridden) principal, protected endpoints must not return 401."""
-        response = client.get("/api/conversation/conv_abc123xyz012")
-        # 404 is expected (conversation doesn't exist); the key check is that auth passed
-        assert response.status_code != 401
+        response = client.get("/api/conversation/00000000-0000-0000-0000-000000000001")
+        # 404 is expected (conversation doesn't exist); auth passed if we get past auth
+        assert response.status_code == 404
 
     def test_health_endpoint_requires_no_auth(self, auth_client):
         """Health checks must succeed without any Authorization header."""
@@ -87,7 +87,7 @@ class TestAuthentication:
 
         with patch.object(requests, "get", side_effect=requests.ConnectionError("Cognito unreachable")):
             response = auth_client.get(
-                "/api/conversation/conv_abc123xyz012",
+                "/api/conversation/00000000-0000-0000-0000-000000000001",
                 headers={"Authorization": f"Bearer {fake_token}"},
             )
         assert response.status_code == 503
