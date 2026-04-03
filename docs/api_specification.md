@@ -119,7 +119,7 @@ POST /api/query
 **Request Headers:**
 
 ```text
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
@@ -260,7 +260,7 @@ GET /api/conversation/{conversation_id}
 **Request Headers:**
 
 ```http
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 ```
 
 **Path Parameters:**
@@ -595,7 +595,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 
 ## Notes
 
-- **Conversation storage**: In-memory only. Conversations are lost when container restarts.
+- **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
 - **Rate limiting**: 20 requests per minute per user (keyed by JWT `sub` claim). Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources

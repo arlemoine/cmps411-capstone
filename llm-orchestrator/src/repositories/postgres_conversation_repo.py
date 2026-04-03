@@ -20,6 +20,8 @@ import os
 
 from repositories.base import AbstractConversationRepository, ConversationNotFoundError
 
+_MAX_CONTENT_LENGTH = 32_000  # matches ConversationManager.MAX_MESSAGE_LENGTH
+
 
 class PostgresConversationRepository(AbstractConversationRepository):
 
@@ -70,6 +72,10 @@ class PostgresConversationRepository(AbstractConversationRepository):
             raise ValueError(f"Invalid role {role!r}")
         if not content.strip():
             raise ValueError("Message content cannot be empty")
+        if len(content) > _MAX_CONTENT_LENGTH:
+            raise ValueError(
+                f"Message content exceeds maximum length of {_MAX_CONTENT_LENGTH} characters"
+            )
 
         # asyncpg does NOT auto-serialize Python objects to JSONB on write.
         # Must pass json.dumps(sources) + $4::jsonb cast.
