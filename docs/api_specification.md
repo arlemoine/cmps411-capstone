@@ -38,6 +38,7 @@ All API endpoints require a valid Cognito JWT, except for the health check endpo
 
 - `POST /api/query` - Requires Bearer JWT
 - `GET /api/conversation/{conversation_id}` - Requires Bearer JWT
+- `GET /api/conversations` - Requires Bearer JWT
 
 **Error responses:**
 
@@ -328,6 +329,63 @@ Authorization: Bearer <token>
 
 ---
 
+### 4. List Conversations
+
+**Purpose:** List all conversations owned by the authenticated user
+
+**Authentication:** Required
+
+```http
+GET /api/conversations
+```
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+```
+
+**Response (Success):**
+
+```json
+{
+  "conversations": [
+    {
+      "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "title": null,
+      "created_at": "2026-03-15T10:00:00Z",
+      "updated_at": "2026-03-15T10:05:00Z",
+      "message_count": 4
+    },
+    {
+      "conversation_id": "1a2b3c4d-5e6f-7890-abcd-ef1234567890",
+      "title": null,
+      "created_at": "2026-03-14T09:00:00Z",
+      "updated_at": "2026-03-14T09:00:00Z",
+      "message_count": 2
+    }
+  ],
+  "count": 2
+}
+```
+
+**Notes:**
+
+- Sorted by `updated_at` descending (most recently active first)
+- Returns an empty list (`"conversations": [], "count": 0`) if the user has no conversations — never 404
+- `title` is always present in the response but currently always `null` — clients should render a fallback (e.g., first user message content)
+- `updated_at` advances only when a message is written, not on reads
+- No pagination — all conversations are returned in a single response. This is intentional for the current scope; future versions may add `limit`/`offset` query parameters
+- Not intended for frequent polling; call on mount and after conversation creation
+
+**Status Codes:**
+
+- `200 OK` - Always returned for an authenticated request (empty list if no conversations)
+- `401 Unauthorized` - Missing, invalid, or expired token
+- `429 Too Many Requests` - Rate limit exceeded
+
+---
+
 ## Request/Response Flow
 
 ### Typical Query Flow
@@ -466,6 +524,7 @@ export async function getConversation(
 
   return response.json();
 }
+
 ```
 
 ---
@@ -546,7 +605,13 @@ curl -X POST http://localhost:8080/api/query \
 curl http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
   -H "Authorization: Bearer $TOKEN"
 
-# Test 7: Get non-existent conversation (should return 404)
+# Test 7: List conversations
+curl http://localhost:8080/api/conversations \
+  -H "Authorization: Bearer $TOKEN"
+
+# Expected: 200 with conversations array (empty if no prior queries)
+
+# Test 7b: Get non-existent conversation (should return 404)
 curl http://localhost:8080/api/conversation/invalid_id \
   -H "Authorization: Bearer $TOKEN"
 

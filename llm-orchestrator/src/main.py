@@ -27,6 +27,8 @@ from slowapi.util import get_remote_address
 
 from models import (
     ConversationHistoryResponse,
+    ConversationListResponse,
+    ConversationSummary,
     ErrorResponse,
     HealthResponse,
     QueryErrorResponse,
@@ -700,4 +702,26 @@ async def get_conversation(
         conversation_id=conversation_id,
         messages=messages,
         message_count=len(messages),
+    )
+
+
+@app.get(
+    "/api/conversations",
+    response_model=ConversationListResponse,
+    tags=["Conversations"],
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+    },
+)
+@limiter.limit("20/minute")
+async def list_conversations(
+    request: Request,
+    service: ConversationService = Depends(get_conversation_service),
+) -> ConversationListResponse:
+    """List all conversations owned by the authenticated user, sorted newest-first."""
+    summaries = await service.list_conversations()
+    return ConversationListResponse(
+        conversations=[ConversationSummary(**s) for s in summaries],
+        count=len(summaries),
     )

@@ -314,3 +314,112 @@ class TestTOCTOUResilientAddMessage:
             with pytest.raises(ValueError) as exc_info:
                 await repo.add_message(conv_id, USER_A, "system", "hello")
             assert not isinstance(exc_info.value, ConversationNotFoundError)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# list_conversations
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestListConversations:
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_for_user_with_no_conversations(self):
+        repo = InMemoryConversationRepository()
+        result = await repo.list_conversations(USER_A)
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_returns_own_conversations(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        result = await repo.list_conversations(USER_A)
+        assert len(result) == 1
+        assert result[0]["conversation_id"] == conv_id
+
+    @pytest.mark.asyncio
+    async def test_does_not_return_other_users_conversations(self):
+        repo = InMemoryConversationRepository()
+        await repo.create_conversation(USER_B)
+        result = await repo.list_conversations(USER_A)
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_response_schema_has_required_fields(self):
+        repo = InMemoryConversationRepository()
+        await repo.create_conversation(USER_A)
+        item = (await repo.list_conversations(USER_A))[0]
+        assert "conversation_id" in item
+        assert "title" in item
+        assert "created_at" in item
+        assert "updated_at" in item
+        assert "message_count" in item
+
+    @pytest.mark.asyncio
+    async def test_title_is_none(self):
+        repo = InMemoryConversationRepository()
+        await repo.create_conversation(USER_A)
+        item = (await repo.list_conversations(USER_A))[0]
+        assert item["title"] is None
+
+    @pytest.mark.asyncio
+    async def test_zero_message_count_for_new_conversation(self):
+        repo = InMemoryConversationRepository()
+        await repo.create_conversation(USER_A)
+        item = (await repo.list_conversations(USER_A))[0]
+        assert item["message_count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_message_count_increments_on_add_message(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "hello")
+        await repo.add_message(conv_id, USER_A, "assistant", "hi")
+        item = (await repo.list_conversations(USER_A))[0]
+        assert item["message_count"] == 2
+
+    @pytest.mark.asyncio
+    async def test_updated_at_advances_on_add_message_not_get_history(self):
+        """updated_at must change after add_message but not after get_history."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        initial_updated = (await repo.list_conversations(USER_A))[0]["updated_at"]
+
+        # get_history must NOT advance updated_at
+        await repo.get_history(conv_id, USER_A)
+        after_read = (await repo.list_conversations(USER_A))[0]["updated_at"]
+        assert after_read == initial_updated
+
+        # add_message MUST advance updated_at
+        await repo.add_message(conv_id, USER_A, "user", "msg")
+        after_write = (await repo.list_conversations(USER_A))[0]["updated_at"]
+        assert after_write > initial_updated
+
+    @pytest.mark.asyncio
+    async def test_sorted_by_updated_at_desc(self):
+        import time
+        repo = InMemoryConversationRepository()
+        id_first = await repo.create_conversation(USER_A)
+        await repo.add_message(id_first, USER_A, "user", "older")
+
+        time.sleep(0.01)
+
+        id_second = await repo.create_conversation(USER_A)
+        await repo.add_message(id_second, USER_A, "user", "newer")
+
+        result = await repo.list_conversations(USER_A)
+        ids = [r["conversation_id"] for r in result]
+        assert ids.index(id_second) < ids.index(id_first)
+
+    @pytest.mark.asyncio
+    async def test_cleaned_up_conversation_absent_from_list(self):
+        """After cleanup evicts an expired conversation it must not appear in the list."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        # Force expiry
+        old_time = datetime.now(timezone.utc) - timedelta(hours=2)
+        repo._cm._conversations[conv_id]["last_accessed"] = old_time
+        await repo.cleanup_old_conversations()
+
+        result = await repo.list_conversations(USER_A)
+        assert all(r["conversation_id"] != conv_id for r in result)
