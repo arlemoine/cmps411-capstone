@@ -684,7 +684,7 @@ async def query_endpoint(
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("100/minute")
 async def get_conversation(
     request: Request,
     conversation_id: str,
@@ -713,7 +713,7 @@ async def get_conversation(
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("100/minute")
 async def list_conversations(
     request: Request,
     service: ConversationService = Depends(get_conversation_service),

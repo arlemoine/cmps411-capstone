@@ -1,42 +1,48 @@
-# Authentication Setup Summary
+# Authentication Setup
 
 Complete overview of the authentication system for the Healthcare AI application.
 
 ## Quick Links
 
-- [Authentication Architecture](concepts/authentication.md) - Full design rationale and disaster recovery
-- [Quick Start Guide](components/authentication_quickstart.md) - Code examples for developers
+- [Authentication Architecture](concepts/authentication.md) - Full design rationale
+- [Quick Reference Guide](components/authentication_quickstart.md) - Frontend code examples
 - [Infrastructure Guide](components/infra.md) - Cognito management and setup
 
 ## System Overview
 
-**Authentication Provider:** AWS Cognito
-**User Database:** PostgreSQL (`user_data` database)
-**Architecture Pattern:** Two-table identity mapping
+**Authentication Provider:** AWS Cognito  
+**User Database:** PostgreSQL (`user_data` database)  
+**Architecture Pattern:** Two-table identity mapping (`user_identities` → `users`)
 
-### Why This Architecture?
+**Token type:** Cognito **access tokens** only. The orchestrator verifies the `token_use` claim and explicitly rejects ID tokens. Access tokens carry `sub` and `client_id` but no email claim.
 
-Your database is the source of truth, not Cognito. This protects user data from:
-- Cognito pool resets (all `sub` values change)
-- Provider switching (Cognito → Auth0, etc.)
-- Multiple login methods (email + Google + GitHub)
-- Testing/staging environments with different Cognito pools
+## Identity Resolution
 
-Email is the stable identifier that links everything together.
+The identity path on every authenticated request:
+
+```text
+Cognito access token
+  → verify JWT signature (RS256, Cognito JWKS)
+  → extract sub claim
+  → user_identities WHERE provider='cognito' AND provider_user_id=sub
+  → users.id (internal UUID)
+```
+
+`users.email` is nullable — Cognito access tokens carry no email claim. Users are provisioned on first login via `sub` alone; email can be added via a separate profile update if needed.
 
 ## Database Schema
 
 Two key tables in `user_data` database:
 
 ```sql
--- Your internal users (stable IDs)
+-- Internal users (stable IDs)
 users (
-    id UUID PRIMARY KEY,           -- YOUR stable user ID
-    email VARCHAR(255) UNIQUE,     -- Stable identifier
-    display_name, theme_preference, etc.
+    id UUID PRIMARY KEY,
+    email VARCHAR(255) UNIQUE,   -- nullable; not required for Cognito users
+    username, display_name, theme_preference, etc.
 )
 
--- Maps auth providers to your users
+-- Maps auth providers to internal user IDs
 user_identities (
     user_id UUID → users(id),
     provider VARCHAR(50),           -- 'cognito', 'google', etc.
@@ -50,7 +56,7 @@ Schema file: `infra/docker/init/03-schema-users.sql`
 
 Created via Terraform (`infra/terraform/cognito.tf`):
 
-```
+```text
 User Pool ID: us-east-1_XBinEf5oU
 Client ID: 7g0gh4hagq65jmsd4pc3ka7bu6
 Region: us-east-1
@@ -62,6 +68,7 @@ Callback URLs:
 ```
 
 Get current values:
+
 ```bash
 cd infra/terraform
 terraform output cognito_user_pool_id
@@ -70,7 +77,7 @@ terraform output cognito_client_id
 
 ### Test Users
 
-```
+```text
 Username: sysadmin
 Password: <stored in team password manager>
 Group: admins
@@ -80,101 +87,66 @@ Password: <stored in team password manager>
 Group: users
 ```
 
-## Implementation Checklist
-
-### Frontend (chat-ui)
-
-- [ ] Install: `npm install aws-amplify @aws-amplify/ui-react`
-- [ ] Configure Amplify with Cognito credentials
-- [ ] Replace mock login (lines 85-99) with Cognito `signIn()`
-- [ ] Replace mock logout (lines 101-113) with Cognito `signOut()`
-- [ ] Add Authorization header to API calls with JWT token
-- [ ] Test with sysadmin/testuser accounts
-
-Code examples: `docs/components/authentication_quickstart.md`
+## What Is Already Implemented
 
 ### Backend (llm-orchestrator)
 
-- [ ] Install: `pip install python-jose[cryptography] requests`
-- [ ] Create JWT verification middleware (`app/auth.py`)
-- [ ] Create database helper to map Cognito sub → user_id
-- [ ] Add `get_current_user` dependency to protected routes
-- [ ] Update database connections to use `healthcare_users` DB
-- [ ] Add user activity logging
-- [ ] Test token verification with test users
+- JWT verification middleware in `src/auth.py` — RS256, JWKS validation, `token_use` check
+- `UserPrincipal(sub=...)` returned by `get_current_user` dependency
+- JIT user provisioning: first login creates `users` row + `user_identities` mapping via `pg_advisory_xact_lock`
+- All protected routes depend on `get_conversation_service` → `get_resolved_user_id` → `get_current_user`
+- `USER_DB_URL` required at startup; server refuses to start without it
 
-Code examples: `docs/components/authentication_quickstart.md`
+### Frontend (chat-ui)
 
-### Database
-
-- [ ] Run `docker compose down -v` to reset
-- [ ] Run `docker compose up` to create both databases
-- [ ] Verify `patient_data` database exists (clinical data)
-- [ ] Verify `user_data` database exists (application users)
-- [ ] Verify tables created in `user_data`: `users`, `user_identities`, `conversations`, `messages`, `bookmarks`
-
-Schemas:
-- `infra/docker/init/00-create-databases.sql` - Creates both databases
-- `infra/docker/init/01-schema-patients.sql` - Patient data schema
-- `infra/docker/init/03-schema-users.sql` - User data schema
+See [Quick Reference Guide](components/authentication_quickstart.md) for Amplify setup and token acquisition code.
 
 ## Authentication Flow
 
-```
+```text
 ┌─────────────┐
 │   User      │
 │  (Browser)  │
 └──────┬──────┘
-       │ 1. Login (email/password)
+       │ 1. Login (username/password)
        ▼
 ┌─────────────────┐
 │   Cognito       │ 2. Verify credentials
-│  (AWS Service)  │ 3. Return JWT (contains 'sub')
+│  (AWS Service)  │ 3. Return access token (contains 'sub')
 └────────┬────────┘
-         │ 4. JWT token
+         │ 4. Access token
          ▼
 ┌────────────────────┐
-│   Orchestrator     │ 5. Verify JWT signature
+│   Orchestrator     │ 5. Verify JWT signature (RS256 + JWKS)
 │   (FastAPI)        │ 6. Extract 'sub' from token
 └────────┬───────────┘
-         │ 7. Query: SELECT user_id FROM user_identities 
-         │            WHERE provider='cognito' AND provider_user_id='sub'
+         │ 7. SELECT user_id FROM user_identities
+         │    WHERE provider='cognito' AND provider_user_id=sub
          ▼
 ┌────────────────────┐
 │   Database         │ 8. Return internal user_id
-│   (user_data)      │ 9. If not found: create user + mapping (lazy migration)
+│   (user_data)      │ 9. If not found: JIT-provision user + mapping
 └────────┬───────────┘
          │ 10. Use user_id for all app operations
          ▼
 ┌────────────────────┐
-│  Save to:          │
+│  Scoped to:        │
 │  - conversations   │
 │  - messages        │
-│  - bookmarks       │
 └────────────────────┘
 ```
 
 ## Disaster Recovery
 
-If Cognito must be recreated (nuclear option):
+If Cognito must be recreated (all `sub` values change):
 
-### Option 1: Lazy Migration (Recommended)
-- No action needed upfront
-- Users are recreated as they log in
-- Identity mappings update automatically
-- See `authenticate_user_with_recovery()` in architecture docs
+**Lazy migration (recommended):** No action needed upfront. Users log in, their new `sub` is not found in `user_identities`, and a new mapping is created automatically. Their existing data (conversations, messages) is preserved because it references the internal `users.id`, not the Cognito `sub`.
 
-### Option 2: Bulk Migration
-- Run migration script to recreate all users
-- Updates all identity mappings
-- Sends password reset emails
-- See script in `docs/concepts/authentication.md`
-
-**Key point:** All user data (chat history, bookmarks, preferences) is preserved because it references YOUR user IDs, not Cognito subs.
+**Note:** Because `users.email` is nullable for Cognito users, the lazy migration does not attempt email-based matching. Each new login for an existing user will simply create a new `users` row unless a manual re-linking step is performed.
 
 ## Testing
 
-### Test Login via CLI
+### Obtain an Access Token via CLI
 
 ```bash
 aws cognito-idp admin-initiate-auth \
@@ -184,13 +156,18 @@ aws cognito-idp admin-initiate-auth \
   --auth-parameters USERNAME=sysadmin,PASSWORD='<your-password>'
 ```
 
-Returns access token, ID token, and refresh token.
+Returns `AuthenticationResult` with `AccessToken`, `IdToken`, and `RefreshToken`.
 
-### Test Protected Endpoint
+### Test a Protected Endpoint
 
 ```bash
-# Extract IdToken from above response
-TOKEN="eyJraWQ..."
+# Use AccessToken (not IdToken — the orchestrator rejects ID tokens)
+TOKEN=$(aws cognito-idp admin-initiate-auth \
+  --user-pool-id "$COGNITO_USER_POOL_ID" \
+  --client-id "$COGNITO_CLIENT_ID" \
+  --auth-flow ADMIN_NO_SRP_AUTH \
+  --auth-parameters USERNAME=sysadmin,PASSWORD='<your-password>' \
+  --query 'AuthenticationResult.AccessToken' --output text)
 
 curl -X POST http://localhost:8080/api/query \
   -H "Authorization: Bearer $TOKEN" \
@@ -198,15 +175,15 @@ curl -X POST http://localhost:8080/api/query \
   -d '{"query": "test"}'
 ```
 
-Should return response (not 401 Unauthorized).
+Should return a 200 response (not 401).
 
 ### Test Hosted UI
 
-Visit: https://us-east-1xbinef5ou.auth.us-east-1.amazoncognito.com/login?client_id=7g0gh4hagq65jmsd4pc3ka7bu6&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000
+Visit: `https://us-east-1xbinef5ou.auth.us-east-1.amazoncognito.com/login?client_id=7g0gh4hagq65jmsd4pc3ka7bu6&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000`
 
-Login with sysadmin or testuser (credentials in team password manager)
+Login with sysadmin or testuser (credentials in team password manager).
 
-Should redirect to `http://localhost:3000?code=xxxxx`
+Should redirect to `http://localhost:3000?code=xxxxx`.
 
 ## Environment Variables
 
@@ -220,40 +197,32 @@ COGNITO_CLIENT_ID=7g0gh4hagq65jmsd4pc3ka7bu6
 
 # User Database
 USER_DB_URL=postgresql://dev:devpass@database:5432/user_data
-
-# Patient Database (for MCP server)
-DATABASE_URL=postgresql+asyncpg://dev:devpass@database:5432/patient_data
 ```
+
+All three Cognito variables are required — the server will refuse to start if any are missing.
 
 ## Common Issues
 
-**"User not found" after login**
-→ Check `user_identities` table has mapping for Cognito sub
-→ Lazy migration should create it automatically
+**"Invalid or expired token"**
+→ Verify you are using the `AccessToken`, not the `IdToken`
+→ Check token hasn't expired (60 min default); obtain a fresh one
 
-**"Invalid token" error**
-→ Verify JWKS URL is reachable
-→ Check token hasn't expired (60 min default)
-→ Restart orchestrator to clear JWKS cache
+**"Public key not found" / JWKS error**
+→ JWKS cache issue; restart the orchestrator container
 
-**"Public key not found"**
-→ JWKS cache issue, restart orchestrator
-
-**Users lose data after Cognito reset**
-→ Run bulk migration script or rely on lazy migration
-→ Verify email is preserved in `users` table
+**"Authentication service unavailable" (503)**
+→ Orchestrator cannot reach the Cognito JWKS endpoint; check network/DNS
 
 ## Security Notes
 
-1. **Never expose refresh tokens** - Store securely client-side
-2. **Always verify JWT signatures** - Use Cognito JWKS endpoint
-3. **Log authentication events** - Use `user_activity_log` table
-4. **Rate limit login attempts** - Protect against brute force
-5. **Use HTTPS in production** - Tokens are sensitive
+1. Never expose refresh tokens — store securely client-side
+2. Always verify JWT signatures — orchestrator uses Cognito JWKS endpoint
+3. Access tokens expire after 60 minutes — frontend must refresh before expiry
+4. Use HTTPS in production — tokens are sensitive
 
 ## Related Files
 
-```
+```text
 infra/
 ├── terraform/
 │   └── cognito.tf                    # Cognito infrastructure
@@ -261,30 +230,14 @@ infra/
     └── init/
         └── 03-schema-users.sql        # User database schema
 
+llm-orchestrator/src/
+├── auth.py                           # JWT verification, UserPrincipal
+└── main.py                           # _provision_user, dependency chain
+
 docs/
 ├── concepts/
 │   └── authentication.md             # Full architecture guide
 └── components/
-    ├── authentication_quickstart.md  # Code examples
+    ├── authentication_quickstart.md  # Frontend code examples
     └── infra.md                      # Infrastructure management
-```
-
-## Next Steps
-
-1. Review [Authentication Architecture](concepts/authentication.md)
-2. Implement frontend with [Quick Start Guide](components/authentication_quickstart.md)
-3. Implement backend JWT verification
-4. Test with sysadmin and testuser accounts
-5. Deploy to staging/production
-6. Monitor `user_activity_log` for issues
-
-## Questions?
-
-See the Q&A sections in:
-- [Infrastructure Docs](components/infra.md#qa)
-- [Authentication Architecture](concepts/authentication.md)
-
-Or check existing Cognito users:
-```bash
-aws cognito-idp list-users --user-pool-id us-east-1_XBinEf5oU
 ```

@@ -30,7 +30,7 @@ All API endpoints require a valid Cognito JWT, except for the health check endpo
 
 **How to authenticate:**
 
-- Obtain an access/ID token by authenticating with AWS Cognito
+- Obtain a Cognito access token by authenticating with AWS Cognito
 - Include the token as a Bearer header on every request to protected endpoints: `Authorization: Bearer <token>`
 - Health check (`/health`) does not require authentication
 
@@ -564,7 +564,7 @@ export async function getConversations(
 
 ## Developer Reference
 
-For implementation details — service architecture, code conventions, and how to develop the orchestrator — see [`docs/components/llm_orchestrator.md`](docs/components/llm_orchestrator.md).
+For implementation details — service architecture, code conventions, and how to develop the orchestrator — see [`llm-orchestrator/README.md`](../llm-orchestrator/README.md).
 
 ---
 
@@ -685,16 +685,16 @@ done
 
 ---
 
-## Planned Enhancements
+## Upcoming Work
 
-Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is documented in [`docs/plans/phase_2_orchestrator.md`](docs/plans/phase_2_orchestrator.md). The API contract (endpoints, request/response shapes) does not change in Phase 2.
+Planned API additions (delete conversation, response streaming, conversation title generation) are tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md).
 
 ---
 
 ## Notes
 
 - **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
-- **Rate limiting**: 20 requests per minute per user (keyed by JWT `sub` claim). Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
+- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query` is limited to 20 requests per minute (Bedrock calls are expensive). Read-only conversation endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`) are limited to 100 requests per minute. Each endpoint has its own independent bucket — GET calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query
