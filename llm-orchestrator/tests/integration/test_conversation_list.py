@@ -4,7 +4,7 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
-from test_conversation import _seed_conversation
+from .test_conversation import _seed_conversation
 
 _USER_A_SUB = "test-sub-abc123"   # matches conftest 'client' fixture
 _USER_B_SUB = "test-sub-user-b"
@@ -154,15 +154,26 @@ class TestListConversations:
     def test_sorted_by_updated_at_desc(self, client):
         """Most recently active conversation appears first in the list.
 
-        Seeds an older conversation first, then a newer one by calling
-        add_message on it (which updates updated_at). Verifies the newer
-        one appears before the older one regardless of creation order.
+        Uses a dedicated sub so only the two seeded conversations appear in the
+        response, making the ordering assertion fully deterministic. Seeds an
+        older conversation first, then a newer one by calling add_message on it
+        (which updates updated_at). The 50 ms sleep in _seed_and_add_message
+        ensures the second NOW() call is strictly later on all hardware.
         """
+        from auth import UserPrincipal, get_current_user
         from main import app
-        id_older = _seed_conversation(app, _USER_A_SUB, "Older conversation")
-        id_newer = _seed_and_add_message(app, _USER_A_SUB)
 
-        response = client.get("/api/conversations")
+        sort_sub = "test-sub-sort-order"
+        user = UserPrincipal(sub=sort_sub)
+        app.dependency_overrides[get_current_user] = lambda: user
+        try:
+            id_older = _seed_conversation(app, sort_sub, "Older conversation")
+            id_newer = _seed_and_add_message(app, sort_sub)
+            with TestClient(app) as c:
+                response = c.get("/api/conversations")
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
         assert response.status_code == 200
         ids = [c["conversation_id"] for c in response.json()["conversations"]]
 

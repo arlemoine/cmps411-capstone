@@ -115,10 +115,11 @@ class PostgresConversationRepository(AbstractConversationRepository):
                     c.title,
                     c.created_at,
                     c.updated_at,
-                    (SELECT COUNT(*) FROM messages m
-                     WHERE m.conversation_id = c.id) AS message_count
+                    COUNT(m.id)     AS message_count
                 FROM conversations c
+                LEFT JOIN messages m ON m.conversation_id = c.id
                 WHERE c.user_id = $1::uuid
+                GROUP BY c.id, c.title, c.created_at, c.updated_at
                 ORDER BY c.updated_at DESC
                 """,
                 user_id,

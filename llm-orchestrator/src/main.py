@@ -28,7 +28,6 @@ from slowapi.util import get_remote_address
 from models import (
     ConversationHistoryResponse,
     ConversationListResponse,
-    ConversationSummary,
     ErrorResponse,
     HealthResponse,
     QueryErrorResponse,
@@ -722,6 +721,6 @@ async def list_conversations(
     """List all conversations owned by the authenticated user, sorted newest-first."""
     summaries = await service.list_conversations()
     return ConversationListResponse(
-        conversations=[ConversationSummary(**s) for s in summaries],
+        conversations=summaries,
         count=len(summaries),
     )

@@ -525,6 +525,39 @@ export async function getConversation(
   return response.json();
 }
 
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string | null;  // always present, may be null — render a fallback
+  created_at: string;    // ISO 8601
+  updated_at: string;    // ISO 8601
+  message_count: number;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  count: number;
+}
+
+export async function getConversations(
+  token: string,
+): Promise<ConversationListResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/conversations`, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new Error('Unauthorized: invalid or expired token');
+    }
+    const errorData: ErrorResponse = await response.json();
+    throw new Error(errorData.error);
+  }
+
+  return response.json();
+}
+
 ```
 
 ---

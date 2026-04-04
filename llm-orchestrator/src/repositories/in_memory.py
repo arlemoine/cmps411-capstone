@@ -113,6 +113,8 @@ class InMemoryConversationRepository(AbstractConversationRepository):
             if owner != user_id:
                 continue
             meta = self._meta_map.get(conv_id, {})
+            if "created_at" not in meta or "updated_at" not in meta:
+                continue  # skip orphaned owner_map entry
             results.append({
                 "conversation_id": conv_id,
                 "title": meta.get("title"),
