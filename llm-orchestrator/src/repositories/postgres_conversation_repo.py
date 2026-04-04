@@ -106,6 +106,35 @@ class PostgresConversationRepository(AbstractConversationRepository):
                     conversation_id,
                 )
 
+    async def list_conversations(self, user_id: str) -> list[dict]:
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    c.id            AS conversation_id,
+                    c.title,
+                    c.created_at,
+                    c.updated_at,
+                    COUNT(m.id)     AS message_count
+                FROM conversations c
+                LEFT JOIN messages m ON m.conversation_id = c.id
+                WHERE c.user_id = $1::uuid
+                GROUP BY c.id, c.title, c.created_at, c.updated_at
+                ORDER BY c.updated_at DESC
+                """,
+                user_id,
+            )
+        return [
+            {
+                "conversation_id": str(row["conversation_id"]),
+                "title": row["title"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "message_count": int(row["message_count"]),
+            }
+            for row in rows
+        ]
+
     async def cleanup_old_conversations(self) -> int:
         """Delete conversations inactive for CONV_RETENTION_DAYS (default 30).
 

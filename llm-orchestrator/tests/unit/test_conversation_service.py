@@ -25,6 +25,7 @@ def _make_repo() -> MagicMock:
     repo.create_conversation = AsyncMock()
     repo.get_history = AsyncMock()
     repo.add_message = AsyncMock()
+    repo.list_conversations = AsyncMock()
     return repo
 
 
@@ -133,3 +134,51 @@ class TestAddMessage:
 
         with pytest.raises(ValueError):
             await service.add_message(CONV_ID, "user", "")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# list_conversations
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestListConversations:
+
+    @pytest.mark.asyncio
+    async def test_delegates_to_repo_with_bound_user_id(self):
+        """Service passes its bound user_id to repo — caller never provides identity."""
+        repo = _make_repo()
+        repo.list_conversations.return_value = []
+        service = _make_service(repo)
+
+        await service.list_conversations()
+
+        repo.list_conversations.assert_awaited_once_with(USER_ID)
+
+    @pytest.mark.asyncio
+    async def test_returns_repo_result_unmodified(self):
+        from datetime import datetime, timezone
+        repo = _make_repo()
+        now = datetime.now(timezone.utc)
+        summary = {
+            "conversation_id": CONV_ID,
+            "title": None,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 3,
+        }
+        repo.list_conversations.return_value = [summary]
+        service = _make_service(repo)
+
+        result = await service.list_conversations()
+
+        assert result == [summary]
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_repo_returns_empty(self):
+        repo = _make_repo()
+        repo.list_conversations.return_value = []
+        service = _make_service(repo)
+
+        result = await service.list_conversations()
+
+        assert result == []

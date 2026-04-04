@@ -299,3 +299,102 @@ class TestCleanupOldConversations:
 
         call_args = conn.fetch.call_args[0]
         assert 30 in call_args
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# list_conversations
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestListConversations:
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_list_when_no_conversations(self):
+        pool, conn = _make_pool(fetch=[])
+        conn.fetch = AsyncMock(return_value=[])
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.list_conversations(_USER_UUID)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_passes_user_id_as_uuid_cast(self):
+        pool, conn = _make_pool(fetch=[])
+        conn.fetch = AsyncMock(return_value=[])
+        repo = PostgresConversationRepository(pool)
+
+        await repo.list_conversations(_USER_UUID)
+
+        call_args = conn.fetch.call_args[0]
+        assert "$1::uuid" in call_args[0]
+        assert call_args[1] == _USER_UUID
+
+    @pytest.mark.asyncio
+    async def test_maps_rows_to_dicts(self):
+        import uuid
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        fake_row = {
+            "conversation_id": uuid.UUID(_CONV_UUID),
+            "title": None,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 3,
+        }
+        pool, conn = _make_pool(fetch=[fake_row])
+        conn.fetch = AsyncMock(return_value=[fake_row])
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.list_conversations(_USER_UUID)
+
+        assert len(result) == 1
+        item = result[0]
+        assert item["conversation_id"] == _CONV_UUID   # str, not uuid.UUID
+        assert item["title"] is None
+        assert item["created_at"] == now
+        assert item["updated_at"] == now
+        assert item["message_count"] == 3
+
+    @pytest.mark.asyncio
+    async def test_conversation_id_is_str_not_uuid_object(self):
+        """asyncpg returns UUID objects; list_conversations must convert to str."""
+        import uuid
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        fake_row = {
+            "conversation_id": uuid.UUID(_CONV_UUID),
+            "title": None,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 0,
+        }
+        pool, conn = _make_pool(fetch=[fake_row])
+        conn.fetch = AsyncMock(return_value=[fake_row])
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.list_conversations(_USER_UUID)
+
+        assert isinstance(result[0]["conversation_id"], str)
+
+    @pytest.mark.asyncio
+    async def test_message_count_is_python_int(self):
+        """COUNT(*) bigint from asyncpg must be coerced to Python int."""
+        import uuid
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        fake_row = {
+            "conversation_id": uuid.UUID(_CONV_UUID),
+            "title": None,
+            "created_at": now,
+            "updated_at": now,
+            "message_count": 5,
+        }
+        pool, conn = _make_pool(fetch=[fake_row])
+        conn.fetch = AsyncMock(return_value=[fake_row])
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.list_conversations(_USER_UUID)
+
+        assert isinstance(result[0]["message_count"], int)
+        assert result[0]["message_count"] == 5

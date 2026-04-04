@@ -57,6 +57,21 @@ class AbstractConversationRepository(ABC):
             ValueError: if role or content fail validation.
         """
 
+    @abstractmethod
+    async def list_conversations(self, user_id: str) -> list[dict]:
+        """Return summary list of all conversations owned by user_id.
+
+        Each dict has keys: conversation_id (str), title (str|None),
+        created_at (datetime), updated_at (datetime), message_count (int).
+
+        Sorted by updated_at DESC (most recently active first).
+        updated_at reflects the last message write — not reads, not creation
+        (at creation, updated_at == created_at).
+
+        Returns [] if the user has no conversations.
+        Unexpected I/O errors propagate normally.
+        """
+
     async def cleanup_old_conversations(self) -> int:
         """Evict expired conversations and return the count removed.
 

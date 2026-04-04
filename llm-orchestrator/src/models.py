@@ -5,6 +5,7 @@ and so services can import shared types without circular dependencies.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -71,6 +72,33 @@ class ConversationHistoryResponse(BaseModel):
     conversation_id: str
     messages: List[Message]
     message_count: int
+
+
+class ConversationSummary(BaseModel):
+    """A single item in a conversation listing.
+
+    title is always present in the response but may be null — nothing
+    populates it in the current implementation. Clients should render
+    a fallback (e.g., the first user message) when title is null.
+    """
+
+    conversation_id: str
+    title: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int
+
+
+class ConversationListResponse(BaseModel):
+    """GET /api/conversations response.
+
+    Returns all conversations owned by the authenticated user,
+    sorted by updated_at DESC (most recently active first).
+    No pagination — all results returned in one response.
+    """
+
+    conversations: List[ConversationSummary]
+    count: int
 
 
 class ErrorResponse(BaseModel):

@@ -54,7 +54,7 @@ Implement authenticated user sessions and persistent conversation history in the
 
 ## Execution Plan (Incremental PR Sequence)
 
-### PR A: JWT Auth Foundation
+### PR A: JWT Auth Foundation ✅ MERGED
 
 Goal:
 
@@ -89,7 +89,7 @@ Merge criteria:
 - Integration tests pass for valid and invalid token paths.
 - Tests no longer rely on `DEV_MODE` for protected endpoint access.
 
-### PR B: Repository Abstraction + In-Memory Adapter
+### PR B: Repository Abstraction + In-Memory Adapter ✅ MERGED
 
 Goal:
 
@@ -118,7 +118,7 @@ Merge criteria:
 
 - Route handlers use service/repository interfaces, not direct `ConversationManager` calls.
 
-### PR C: PostgreSQL Persistence
+### PR C: PostgreSQL Persistence ✅ MERGED
 
 Goal:
 

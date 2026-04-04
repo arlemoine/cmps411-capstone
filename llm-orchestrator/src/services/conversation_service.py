@@ -43,6 +43,14 @@ class ConversationService:
             raise ConversationNotFoundError(conversation_id)
         return history
 
+    async def list_conversations(self) -> list[dict]:
+        """Return summary of all conversations owned by the current user.
+
+        Sorted by updated_at DESC. Returns [] if none exist.
+        Unexpected I/O errors propagate normally.
+        """
+        return await self._repo.list_conversations(self._user_id)
+
     async def add_message(
         self,
         conversation_id: str,
