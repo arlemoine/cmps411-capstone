@@ -7,23 +7,7 @@ The active implementation ledger remains `docs/plans/orchestrator_pr_plans.md`.
 
 ## Deferred Themes
 
-### 1. Streaming Query Responses
-
-Goal:
-
-- Support streaming response delivery for improved chat responsiveness.
-
-Potential scope:
-
-- SSE endpoint for query streaming.
-- Tool activity status events (tool start/complete) with non-sensitive payloads.
-- Backward compatibility with existing non-streaming endpoint.
-
-Entry criteria:
-
-- Authenticated session and persistent conversation work is merged and stable.
-
-### 2. Extended Audit Logging
+### 1. Extended Audit Logging
 
 Goal:
 
@@ -39,7 +23,7 @@ Entry criteria:
 
 - Current auth and ownership enforcement behavior is finalized.
 
-### 3. Document Upload Workflow
+### 2. Document Upload Workflow
 
 Goal:
 
@@ -55,7 +39,7 @@ Entry criteria:
 
 - Team alignment on ingestion ownership and supported file policy.
 
-### 4. Permanent Source URL Hardening
+### 3. Permanent Source URL Hardening
 
 Goal:
 
@@ -75,10 +59,9 @@ Entry criteria:
 
 Suggested order after current focus lands:
 
-1. Streaming responses.
-2. Audit logging hardening.
-3. Permanent source URL hardening.
-4. Document upload workflow.
+1. Audit logging hardening.
+2. Permanent source URL hardening.
+3. Document upload workflow.
 
 ## Notes
 

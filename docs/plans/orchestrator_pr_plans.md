@@ -9,174 +9,183 @@ It is optimized for cross-session continuity and near-term execution.
 
 1. Keep implementation scope focused on `llm-orchestrator` unless explicitly expanded.
 2. Treat this file as the active execution ledger for the next 1-2 weeks.
-3. Track cross-cutting infra asks under "Infra Handoff" rather than making infra code edits from this plan.
-4. Move deferred work to `docs/plans/future_orchestrator_roadmap.md`.
+3. Move deferred work to `docs/plans/future_orchestrator_roadmap.md`.
 
-## Superseded Plans
-
-The old phase planning docs were retired after implementation and consolidation.
-Long-term items that are still relevant were moved into `docs/plans/future_orchestrator_roadmap.md`.
-
-## Active Focus (March 2026)
+## Active Focus (April 2026)
 
 ### Major Development Focus
 
-Implement authenticated user sessions and persistent conversation history in the existing FastAPI orchestrator with an incremental backend-first approach.
-
-### Auth Policy Decision (March 24, 2026)
-
-1. Remove runtime `DEV_MODE` authentication bypass from orchestrator.
-2. Require real auth flow validation in local manual testing using dev Cognito users.
-3. Allow test-only auth overrides in pytest fixtures/dependency overrides, not runtime env bypass.
-
-### Required Capabilities
-
-1. Accept Bearer JWT from the frontend.
-2. Verify Cognito JWTs in FastAPI.
-3. Resolve current authenticated user from verified claims.
-4. Use authenticated user identity to load/save only that user's conversations.
-5. Replace direct in-memory conversation access with a repository abstraction.
-6. Add persistent conversation storage using the PostgreSQL `user_data` database.
-7. Ensure endpoints never trust user identity in request body/query params.
-
-### Non-Goals For This Slice
-
-1. Rewriting QueryRouter or Bedrock/RAG/MCP orchestration logic.
-2. Broad frontend auth UX redesign.
-3. Expanding to unrelated orchestrator features tracked in long-term roadmap.
-
-## Current Baseline (Code-Backed)
-
-1. FastAPI entrypoint and route wiring: `llm-orchestrator/src/main.py`.
-2. Protected routes currently use API key dependency `require_api_key` in `main.py`.
-3. Conversations are currently process-local in-memory via `ConversationManager` in `llm-orchestrator/src/conversation_manager.py`.
-4. Query orchestration lives in `llm-orchestrator/src/services/query_router.py` and remains stable during this effort.
+Polish, conversation management UX, and streaming — building on the auth and persistence
+foundation from PRs A–D.
 
 ## Execution Plan (Incremental PR Sequence)
 
 ### PR A: JWT Auth Foundation ✅ MERGED
 
-Goal:
-
-- Add Cognito JWT verification and current-user dependency at API boundary.
-
-Likely files:
-
-- `llm-orchestrator/src/main.py`
-- `llm-orchestrator/src/models.py` (if adding typed user principal models)
-- `llm-orchestrator/tests/conftest.py`
-- `llm-orchestrator/tests/integration/test_auth.py`
-
-Design notes:
-
-- JWT-only protection for orchestrator protected endpoints.
-- Derive identity from token claims only (recommended `sub`).
-- Keep `/health` unauthenticated.
-- Remove `DEV_MODE` runtime auth bypass and related startup/auth branching.
-- Ensure frontend local workflow uses bearer tokens from dev Cognito accounts.
-
-Verification:
-
-- 401 on missing/invalid/expired token.
-- 200 path with valid token.
-- No token internals leaked in error responses.
-- Runtime auth bypass path no longer exists in app code.
-- Local manual test uses real token acquisition path (login -> bearer token -> protected endpoint access).
-
-Merge criteria:
-
-- Protected route auth switched from API key dependency to current-user dependency.
-- Integration tests pass for valid and invalid token paths.
-- Tests no longer rely on `DEV_MODE` for protected endpoint access.
+Cognito JWT verification, `UserPrincipal` from `sub` claim, JWKS validation.
+Removed `DEV_MODE` bypass. Protected endpoints require Bearer access token; `/health` remains open.
 
 ### PR B: Repository Abstraction + In-Memory Adapter ✅ MERGED
 
-Goal:
-
-- Introduce conversation repository and service layers without changing endpoint contracts.
-
-Likely files:
-
-- New repository/service modules under `llm-orchestrator/src/`
-- `llm-orchestrator/src/main.py`
-- `llm-orchestrator/src/conversation_manager.py` (adapter reuse or extraction)
-- `llm-orchestrator/tests/unit/test_conversation_manager.py`
-- `llm-orchestrator/tests/integration/test_query.py`
-- `llm-orchestrator/tests/integration/test_conversation.py`
-
-Design notes:
-
-- Preserve existing behavior while removing direct global dict coupling from handlers.
-- Enforce ownership checks at service/repository boundary.
-
-Verification:
-
-- Existing conversation behavior remains intact for same-user flows.
-- Cross-user access attempts are denied with non-enumerating response semantics.
-
-Merge criteria:
-
-- Route handlers use service/repository interfaces, not direct `ConversationManager` calls.
+`AbstractConversationRepository`, `ConversationService`, `InMemoryConversationRepository`.
+Route handlers decoupled from global state; ownership enforcement at service boundary.
 
 ### PR C: PostgreSQL Persistence ✅ MERGED
 
-Goal:
+`PostgresConversationRepository` backed by `user_data` DB. JIT user provisioning via `pg_advisory_xact_lock`.
+Cognito `sub` → `user_identities` → internal UUID. `USER_DB_URL` required at startup. Sources stored in `messages.sources` JSONB.
 
-- Add PostgreSQL repository implementation backed by the `user_data` database and wire it into the service layer from PR B.
+### PR D: User-Scoped Conversation Listing + Contract Polish ✅ MERGED
 
-Likely files:
+`GET /api/conversations` returns all conversations for the authenticated user, sorted by `updated_at` DESC.
+`ConversationSummary` + `ConversationListResponse` models. TypeScript client types added to API spec.
 
-- New PostgreSQL repository module under `llm-orchestrator/src/` (e.g. `repositories/postgres_conversation_repo.py`)
-- `llm-orchestrator/src/main.py`
-- `llm-orchestrator/requirements.txt` (add `sqlalchemy`, `asyncpg` or `psycopg2-binary` if not present)
-- `llm-orchestrator/tests/unit/` and `tests/integration/` updates
-
-Design notes:
-
-- Database is already running in Docker. No separate provisioning needed for local dev — just `USER_DB_URL=postgresql://dev:devpass@database:5432/user_data`.
-- The `user_data` database already has `conversations` and `messages` tables ready to use (see `infra/docker/init/03-schema-users.sql`).
-- Ownership is enforced via the `user_id` FK on `conversations` and `messages` tables — all queries must filter by the resolved internal `user_id`.
-- User ID resolution: Cognito JWT `sub` → `user_identities` lookup → internal `users.id`. This is a DB query, not a direct token claim. The `get_current_user` dependency from PR A must return the internal UUID, not the raw `sub`.
-- `messages.sources` is a `JSONB` column — store RAG source citations there rather than as a separate structure.
-- Keep in-memory adapter from PR B as the fallback when `USER_DB_URL` is absent (so unit tests don't require a live DB).
-
-Verification:
-
-- Conversations and messages persist across process restart.
-- User A cannot load or modify User B's conversation IDs (non-enumerating 404 semantics).
-- Sources are serialized into `messages.sources` correctly and round-trip cleanly.
-
-Merge criteria:
-
-- Repo backend selected via `USER_DB_URL` env config.
-- Integration coverage includes persistence, ownership checks, and JSONB sources round-trip.
-
-### PR D: User-Scoped Conversation Listing + Contract Polish
+### PR E: Doc Refresh + Minor Contract Polish
 
 Goal:
 
-- Add user conversation listing endpoint and finalize API contract/docs.
+- Bring all documentation into sync with what has actually been implemented. Stale docs are a
+  liability — engineers and Claude Code sessions use them as the source of truth. This PR also
+  bundles two small contract fixes that are low cost and improve consistency.
 
-Likely files:
+Doc updates:
 
-- `llm-orchestrator/src/main.py`
-- `llm-orchestrator/src/models.py`
-- `docs/api_specification.md`
-- `chat-ui/src/services/orchestrator.ts` (bearer header contract only)
+- **Authentication docs** (`docs/AUTHENTICATION_SETUP.md`, `docs/components/authentication_quickstart.md`):
+  These still describe the pre-PR-A design. They reference the wrong token type, contain backend
+  implementation instructions that are already done, and describe email as a stable identifier
+  (which is no longer how the system works). Update to reflect what was actually built.
+- **`llm-orchestrator/README.md` references**: The API spec links to `docs/components/llm_orchestrator.md`
+  as the developer reference for the orchestrator, but that file is now `llm-orchestrator/README.md`.
+  Update the link in the API spec and anywhere else it appears.
+- **`docs/plans/orchestrator_pr_plans.md`**: Update active focus section after this PR lands.
 
-Design notes:
+Rate limit adjustment:
 
-- Keep request/response shapes simple and explainable for capstone handoff.
-- Avoid adding user identity fields to request payloads.
+All endpoints currently share one rate limit bucket (20 requests/minute per user). Read-only
+endpoints like "list conversations" and "get conversation history" are cheap database reads that
+do not touch AI services. They should have a more generous limit so normal frontend page-load
+behavior (sidebar load, conversation resume) does not eat into the quota for actual AI queries.
+The query endpoint limit stays as-is; the read-only endpoints should be raised.
 
-Verification:
+Datetime format consistency:
 
-- List endpoint returns only conversations owned by current token user.
-- Pagination behavior deterministic if added.
+The API spec documents timestamps in `Z` format (e.g., `2026-03-15T10:00:00Z`), but the backend
+serializes them with a `+00:00` offset. Both are correct but the inconsistency makes the spec
+misleading and can cause test assertion failures. Normalize serialization to match the documented format.
 
-Merge criteria:
+Questions to consider:
 
-- Docs and tests align with implemented auth + persistence behavior.
+- What wording changes are needed in the auth docs to be accurate without over-explaining
+  implementation details that belong in the code?
+- Are there any other doc pages that reference the old auth design or old token type?
+- Should the rate limit adjustment be documented prominently in the API spec so the frontend
+  team knows what to expect?
+
+### PR F: Delete Conversation Endpoint
+
+Goal:
+
+- Allow users to delete conversations they no longer need. This is a standard, expected feature
+  of any chat application — users need the ability to manage their own history, and without it
+  the interface feels incomplete. A sidebar full of old conversations with no way to clean them
+  up is poor UX.
+
+What it does:
+
+- A user sends a delete request for a conversation they own.
+- The conversation and all its messages are immediately and permanently removed.
+- The user's conversation list updates to no longer include it.
+- Requests for conversations that don't exist or belong to another user return a not-found
+  response (same non-enumerating semantics used on the read endpoints).
+
+How the frontend uses it:
+
+The frontend sidebar needs a delete action (trash icon, swipe-to-delete, etc.) that calls this
+endpoint, then removes the item from the local list. If the deleted conversation is currently
+open, the frontend should navigate to a new or empty state.
+
+Questions to consider:
+
+- Are there any related records beyond messages that need to be cleaned up on delete?
+- Should the API spec include a `DELETE` curl example in the testing section?
+
+### PR G: Response Streaming
+
+Goal:
+
+- Deliver AI responses progressively as they are generated rather than waiting for the full
+  response before returning anything to the user. This is the single biggest perceived-latency
+  improvement available and is a standard expectation for modern chat UIs.
+
+What it does:
+
+- The query endpoint streams response tokens to the frontend as they arrive from Bedrock.
+- The frontend can begin rendering text immediately, giving the impression of a much faster
+  response.
+- Tool activity (when the AI is calling MCP or RAG) can be surfaced as intermediate status
+  events so the user knows something is happening.
+
+How the frontend uses it:
+
+The frontend switches from a single fetch-and-render pattern to consuming a streamed response
+(SSE or chunked transfer). The existing non-streaming query endpoint is replaced by the
+streaming endpoint — there is no fallback.
+
+Questions to consider:
+
+- What streaming transport is most appropriate — SSE (Server-Sent Events) or chunked HTTP?
+- How should tool activity events (RAG search, MCP lookup) be represented in the stream?
+- How does conversation persistence interact with streaming — when are messages written to the
+  DB relative to the stream?
+
+### PR H: Conversation Title Generation
+
+Goal:
+
+- Automatically assign a meaningful title to each conversation so that the sidebar shows
+  something useful instead of a blank or truncated placeholder. Today `title` is always `null`
+  and the frontend has to display a fallback. This PR makes titles a real, populated field.
+
+What it does:
+
+- When a new conversation starts and the first exchange completes, the backend generates a short
+  descriptive title based on the content of that exchange.
+- The title is stored on the conversation and returned in the conversation listing endpoint.
+- The frontend sidebar can display real titles without additional effort.
+
+How the frontend uses it:
+
+The frontend loads `GET /api/conversations` to populate the sidebar. With this PR, the `title`
+field will be a real string instead of `null`. The frontend's existing null-fallback logic can
+be removed or kept as a safety net for older conversations (which will remain `null` permanently
+— no backfill).
+
+Key design question — when and how is the title generated:
+
+Generating the title during the first query response is the wrong approach — that is when the
+user is most impatient, and adding title generation latency compounds the worst moment in the
+workflow. Two better options:
+
+- **Async server-side:** The server generates the title in the background after the first query
+  completes, without making the user wait. The title appears the next time the user loads their
+  conversation list. No UX impact, but not immediately visible in the same session.
+- **Client-triggered endpoint:** The frontend calls a dedicated title endpoint after receiving
+  and displaying the first response, at a moment when the user is reading and latency is
+  invisible. Gives the frontend control over timing.
+
+Note on sequencing with PR G: Response streaming significantly simplifies the title generation
+problem. With streaming, the user is already seeing content arrive token-by-token, which means
+the backend has time to generate a title in parallel and can deliver it as a final event in the
+stream — making the timing problem disappear. This is why PR H is planned after PR G.
+
+Questions to consider:
+
+- Which timing approach (async server-side vs. client-triggered endpoint) fits better with how
+  the frontend team plans to build the sidebar? Does the streaming implementation from PR G
+  change this answer?
+- Should LLM-based summarization be used (e.g., "Patient 12345 blood pressure history"), or is
+  a simpler rule-based approach sufficient?
+- Should titles be user-editable after generation? If so, same PR or separate?
 
 ## Security Decisions
 
@@ -184,41 +193,6 @@ Merge criteria:
 2. Request body/query parameters must not carry authoritative user identity.
 3. Conversation ownership is enforced server-side for all read/write operations.
 4. Use non-revealing not-found semantics for cross-user conversation access.
-5. Runtime auth bypass via `DEV_MODE` is removed to enforce real-flow validation.
-
-## Config and Environment (Plan-Level)
-
-Planned additions in orchestrator env config:
-
-1. Cognito issuer and audience/client config.
-2. Token use expectation (`access` vs `id`) configuration.
-3. `USER_DB_URL` — PostgreSQL connection string for the `user_data` database (e.g. `postgresql://dev:devpass@database:5432/user_data`).
-
-Planned removals from orchestrator auth behavior:
-
-1. `DEV_MODE` authentication bypass in startup and request auth dependency.
-2. Documentation that suggests bypassing protected endpoint auth in local runtime.
-
-## Infra Handoff
-
-Expected infra support requests during this effort:
-
-1. Cognito user pool / app client details and token validation parameters.
-2. Confirm `user_data` database and schema (`03-schema-users.sql`) is applied on the shared/prod RDS instance.
-3. Runtime env variable injection for orchestrator service (`USER_DB_URL`, Cognito config).
-4. IAM/network permissions for orchestrator to reach RDS `user_data` in deployed environments.
-
-## Completed Work (Reference)
-
-### Observability Workstream (Completed)
-
-1. PR1: Observability foundation helpers and tests.
-2. PR2: Request lifecycle telemetry and request ID propagation.
-3. PR3: QueryRouter lifecycle telemetry.
-4. PR4: Bedrock/RAG/MCP boundary telemetry.
-5. PR5: Telemetry schema hardening.
-
-These remain implemented and should be preserved while auth/persistence changes are introduced.
 
 ## Review Cadence
 
