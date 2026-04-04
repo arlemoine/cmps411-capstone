@@ -15,8 +15,9 @@ It is optimized for cross-session continuity and near-term execution.
 
 ### Major Development Focus
 
-Polish, conversation management UX, and streaming — building on the auth and persistence
-foundation from PRs A–D.
+Conversation management UX and streaming — PRs A–E (auth, persistence, doc refresh) are
+complete. Next focus: delete conversation (PR F), response streaming (PR G), and title
+generation (PR H).
 
 ## Execution Plan (Incremental PR Sequence)
 
@@ -40,7 +41,7 @@ Cognito `sub` → `user_identities` → internal UUID. `USER_DB_URL` required at
 `GET /api/conversations` returns all conversations for the authenticated user, sorted by `updated_at` DESC.
 `ConversationSummary` + `ConversationListResponse` models. TypeScript client types added to API spec.
 
-### PR E: Doc Refresh + Minor Contract Polish
+### PR E: Doc Refresh + Minor Contract Polish ✅ MERGED
 
 Goal:
 

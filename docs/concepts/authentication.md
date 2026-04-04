@@ -21,7 +21,7 @@ Your internal source of truth. This ID never changes.
 ```sql
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),  -- YOUR stable user ID
-    email VARCHAR(255) NOT NULL UNIQUE,               -- Bridge to auth providers
+    email VARCHAR(255) UNIQUE,    -- nullable; Cognito access tokens carry no email claim
     username VARCHAR(100),
     display_name VARCHAR(100),
     theme_preference VARCHAR(10) DEFAULT 'light',
@@ -85,70 +85,26 @@ def register_user(email, password, display_name=None):
 ### User Login
 
 ```python
-def authenticate_user(email, password):
+def authenticate_user(username, password):
     """
-    Authenticates user and returns YOUR internal user ID.
-    Handles Cognito resets by updating identity mappings.
+    Authenticates user and returns the Cognito access token.
+    The orchestrator resolves the internal user_id from the token's sub claim.
+
+    Note: Use AccessToken for API requests — the orchestrator rejects ID tokens.
+    Access tokens carry sub + client_id but no email claim.
     """
     # 1. Authenticate with Cognito
     cognito_response = cognito.initiate_auth(
         auth_flow='USER_SRP_AUTH',
         auth_parameters={
-            'USERNAME': email,
+            'USERNAME': username,
             'PASSWORD': password
         }
     )
-    
-    # 2. Extract tokens and decode
-    id_token = cognito_response['AuthenticationResult']['IdToken']
-    decoded = jwt.decode(id_token, verify=False)  # Verify signature in production
-    cognito_sub = decoded['sub']
-    cognito_email = decoded['email']
-    
-    # 3. Look up or create identity mapping (in user_data database)
-    identity = db.query("""
-        SELECT ui.user_id, u.email
-        FROM user_identities ui
-        JOIN users u ON u.id = ui.user_id
-        WHERE ui.provider = 'cognito' 
-        AND ui.provider_user_id = %s
-    """, cognito_sub)
-    
-    if identity:
-        # Known user - update last login
-        user_id = identity['user_id']
-        db.execute("""
-            UPDATE users 
-            SET last_login_at = NOW() 
-            WHERE id = %s
-        """, user_id)
-        
-        return {
-            'user_id': user_id,
-            'email': identity['email'],
-            'tokens': cognito_response['AuthenticationResult']
-        }
-    
-    # 4. New Cognito user - check if user exists by email
-    user = db.query("SELECT id FROM users WHERE email = %s", cognito_email)
-    
-    if user:
-        # User exists but Cognito mapping is missing (e.g., after Cognito reset)
-        # Create new identity mapping
-        db.execute("""
-            INSERT INTO user_identities (user_id, provider, provider_user_id)
-            VALUES (%s, 'cognito', %s)
-        """, user['id'], cognito_sub)
-        
-        return {
-            'user_id': user['id'],
-            'email': cognito_email,
-            'tokens': cognito_response['AuthenticationResult'],
-            'remapped': True  # Flag for logging/monitoring
-        }
-    
-    # 5. Brand new user - shouldn't happen in login flow
-    raise UserNotFoundError("User must register first")
+
+    # 2. Return the access token for use in API Authorization headers
+    # The orchestrator resolves sub → user_identities → users.id on each request
+    return cognito_response['AuthenticationResult']['AccessToken']
 ```
 
 ### JWT Token Verification (API Requests)
@@ -182,57 +138,24 @@ If Cognito user pool must be recreated (all `sub` values change), you have two o
 
 ### Option 1: Lazy Migration (Recommended)
 
-Users are recreated in Cognito as they attempt to log in. No downtime required.
+Users are re-provisioned automatically as they log in. No downtime required.
 
-**Implementation:** The `authenticate_user()` function above already handles this in step 4.
+**Current implementation behavior:** The orchestrator's JIT provisioning (`_provision_user` in `main.py`) looks up `sub` in `user_identities`. If not found, it creates a new `users` row and `user_identities` mapping. Because `users.email` is nullable and access tokens carry no email, there is **no email-based matching** — a reset `sub` creates a new user row. Existing conversation history attached to the old internal UUID is not automatically re-linked.
 
 **Process:**
-1. User tries to log in → Cognito user doesn't exist
-2. Catch `UserNotFoundException`
-3. Look up user by email in your database
-4. If found, create new Cognito user and send password reset
-5. User resets password and logs in successfully
-6. New identity mapping is created automatically
 
-```python
-def authenticate_user_with_recovery(email, password):
-    try:
-        return authenticate_user(email, password)
-    except CognitoUserNotFoundException:
-        # User doesn't exist in Cognito, but might exist in our DB
-        user = db.query("SELECT * FROM users WHERE email = %s", email)
-        
-        if not user:
-            raise UserNotFoundError("User account not found")
-        
-        # Recreate user in new Cognito pool
-        temp_password = generate_secure_password()
-        cognito_response = cognito.admin_create_user(
-            user_pool_id=COGNITO_USER_POOL_ID,
-            username=email,
-            temporary_password=temp_password,
-            user_attributes=[
-                {'Name': 'email', 'Value': email},
-                {'Name': 'email_verified', 'Value': 'true'}
-            ]
-        )
-        new_sub = cognito_response['User']['Attributes']['sub']
-        
-        # Create new identity mapping
-        db.execute("""
-            INSERT INTO user_identities (user_id, provider, provider_user_id)
-            VALUES (%s, 'cognito', %s)
-            ON CONFLICT (provider, provider_user_id) 
-            DO NOTHING
-        """, user['id'], new_sub)
-        
-        # Send password reset email
-        send_password_reset_email(email, temp_password)
-        
-        raise PasswordResetRequired(
-            "Your account has been recovered. "
-            "Please check your email for a temporary password."
-        )
+1. User logs in → Cognito issues a new `sub`
+2. Orchestrator does not find the new `sub` in `user_identities`
+3. A new `users` row and identity mapping are created
+4. Old conversation data (linked to the previous `users.id`) is not lost, but is not visible to the new identity without a manual re-link step
+
+**Manual re-link (if needed):** To associate the new sub with the existing user record, update `user_identities` to point the new `provider_user_id` at the original `users.id`.
+
+```sql
+UPDATE user_identities
+SET provider_user_id = '<new_sub>'
+WHERE provider = 'cognito'
+  AND user_id = '<original_users_id>';
 ```
 
 ### Option 2: Bulk Migration Script
@@ -357,7 +280,7 @@ After running the bulk migration, send a mass email to all users:
 > Subject: Password Reset Required
 >
 > We've upgraded our authentication system for improved security. Please reset your password at:
-> https://medai.selucapstone.com/reset-password
+> `https://medai.selucapstone.com/reset-password`
 >
 > Your account and chat history have been preserved.
 
@@ -372,13 +295,15 @@ After running the bulk migration, send a mass email to all users:
 
 ## Key Design Decisions
 
-**Why email is critical:**
-- Email is the stable identifier across auth providers
-- Users log in with email, not `sub`
-- Email links Cognito users to database users
-- Email must be unique in both systems
+**Why `sub → user_identities` is the stable lookup (not email):**
+
+- The orchestrator uses Cognito **access tokens**, which carry `sub` and `client_id` but no email claim
+- `users.email` is nullable — Cognito-provisioned users are created without an email value
+- The stable identity path is: `sub → user_identities.provider_user_id → users.id`
+- Email can be stored separately via a profile update but is not required or used for authentication
 
 **Why not use Cognito custom attributes:**
+
 - Can't be deleted or modified after creation
 - 2048 byte size limit per attribute
 - No indexing or efficient querying

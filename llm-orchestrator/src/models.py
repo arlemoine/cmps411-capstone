@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 
 # ── Request Models ────────────────────────────────────────────────
@@ -87,6 +87,13 @@ class ConversationSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     message_count: int
+
+    @field_serializer("created_at", "updated_at")
+    def serialize_dt(self, dt: datetime) -> str:
+        # Strip tzinfo before formatting so the output is identical whether
+        # the datetime is timezone-aware (in-memory adapter, TIMESTAMPTZ) or
+        # timezone-naive (asyncpg TIMESTAMP columns), then append Z explicitly.
+        return dt.replace(tzinfo=None).isoformat() + "Z"
 
 
 class ConversationListResponse(BaseModel):
