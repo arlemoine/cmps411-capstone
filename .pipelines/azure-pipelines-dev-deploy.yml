@@ -35,14 +35,9 @@ stages:
   - job: Terraform
     displayName: 'Terraform Plan & Apply'
     pool:
-      vmImage: 'ubuntu-latest' # Or a self-hosted agent with Terraform and AWS CLI installed
+      vmImage: 'ubuntu-latest'
 
     steps:
-    - task: TerraformInstaller@0
-      displayName: 'Install Terraform'
-      inputs:
-        terraformVersion: 'latest'
-
     - script: |
         set -e
         echo "##[group]Terraform Init"
@@ -78,35 +73,32 @@ stages:
       vmImage: 'ubuntu-latest'
 
     steps:
-    - task: ECRLogin@1
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
       displayName: 'ECR Login'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection' # Name of your AWS Service Connection
-        awsRegion: '$(AWS_REGION)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
 
     - script: |
         echo "##[group]Build Chat UI Image"
-        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) chat-ui/
+        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) -t $(ECR_CHAT_UI):latest chat-ui/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
     - script: |
         echo "##[group]Push Chat UI Image to ECR"
         docker push $(ECR_CHAT_UI):$(Build.BuildId)
+        docker push $(ECR_CHAT_UI):latest
         echo "##[endgroup]"
       displayName: 'Push Image to ECR'
 
-    - task: AmazonECSDeployV1@1
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_CHAT_UI) --force-new-deployment --region $(AWS_REGION)
       displayName: 'Update ECS Service'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection'
-        awsRegion: '$(AWS_REGION)'
-        forceNewDeployment: true
-        serviceName: '$(SERVICE_CHAT_UI)'
-        clusterName: '$(ECS_CLUSTER_NAME)'
-        taskDefinitionSource: 'auto'
-        imageSource: 'ecr' # Indicate that the image is in ECR
-        imageTag: '$(Build.BuildId)' # Use the same tag for the new image
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
 
   - job: Orchestrator
     displayName: 'LLM Orchestrator'
@@ -114,35 +106,32 @@ stages:
       vmImage: 'ubuntu-latest'
 
     steps:
-    - task: ECRLogin@1
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
       displayName: 'ECR Login'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection'
-        awsRegion: '$(AWS_REGION)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
 
     - script: |
         echo "##[group]Build Orchestrator Image"
-        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) llm-orchestrator/
+        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) -t $(ECR_ORCHESTRATOR):latest llm-orchestrator/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
     - script: |
         echo "##[group]Push Orchestrator Image to ECR"
         docker push $(ECR_ORCHESTRATOR):$(Build.BuildId)
+        docker push $(ECR_ORCHESTRATOR):latest
         echo "##[endgroup]"
       displayName: 'Push Image to ECR'
 
-    - task: AmazonECSDeployV1@1
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_ORCHESTRATOR) --force-new-deployment --region $(AWS_REGION)
       displayName: 'Update ECS Service'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection'
-        awsRegion: '$(AWS_REGION)'
-        forceNewDeployment: true
-        serviceName: '$(SERVICE_ORCHESTRATOR)'
-        clusterName: '$(ECS_CLUSTER_NAME)'
-        taskDefinitionSource: 'auto'
-        imageSource: 'ecr'
-        imageTag: '$(Build.BuildId)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
 
   - job: MCPServer
     displayName: 'MCP Server'
@@ -150,32 +139,29 @@ stages:
       vmImage: 'ubuntu-latest'
 
     steps:
-    - task: ECRLogin@1
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
       displayName: 'ECR Login'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection'
-        awsRegion: '$(AWS_REGION)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
 
     - script: |
         echo "##[group]Build MCP Server Image"
-        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) mcp-server/
+        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) -t $(ECR_MCP_SERVER):latest mcp-server/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
     - script: |
         echo "##[group]Push MCP Server Image to ECR"
         docker push $(ECR_MCP_SERVER):$(Build.BuildId)
+        docker push $(ECR_MCP_SERVER):latest
         echo "##[endgroup]"
       displayName: 'Push Image to ECR'
 
-    - task: AmazonECSDeployV1@1
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_MCP_SERVER) --force-new-deployment --region $(AWS_REGION)
       displayName: 'Update ECS Service'
-      inputs:
-        awsCredentials: 'AWS-Service-Connection'
-        awsRegion: '$(AWS_REGION)'
-        forceNewDeployment: true
-        serviceName: '$(SERVICE_MCP_SERVER)'
-        clusterName: '$(ECS_CLUSTER_NAME)'
-        taskDefinitionSource: 'auto'
-        imageSource: 'ecr'
-        imageTag: '$(Build.BuildId)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
