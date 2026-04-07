@@ -43,7 +43,41 @@ resource "aws_db_subnet_group" "main" {
 # Database Initialization
 # -----------------------------
 
-# Automatically creates patient_data and user_data databases after RDS is ready
+# One-time ECS Task to create patient_data and user_data databases
+resource "aws_ecs_task_definition" "db_init" {
+  family                   = "${var.project_name}-${var.environment}-db-init"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
+
+  container_definitions = jsonencode([
+    {
+      name  = "db-init"
+      image = "postgres:15-alpine"
+      command = [
+        "sh", "-c",
+        "echo '${base64encode(file("${path.module}/rds-init.sql"))}' | base64 -d | PGPASSWORD='${var.db_password}' psql -h ${aws_db_instance.main.address} -U ${var.db_username} -d postgres"
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.mcp_server.name # Reuse existing log group
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "db-init"
+        }
+      }
+    }
+  ])
+
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-db-init-task"
+    Environment = var.environment
+  }
+}
+
+# Automatically triggers the ECS Task after RDS is ready
 resource "null_resource" "db_init" {
   depends_on = [aws_db_instance.main]
 
@@ -54,12 +88,14 @@ resource "null_resource" "db_init" {
 
   provisioner "local-exec" {
     command = <<EOF
-      docker run --rm \
-        -v ${path.cwd}/${path.module}/rds-init.sql:/rds-init.sql \
-        -e PGPASSWORD='${var.db_password}' \
-        postgres:15-alpine \
-        psql -h ${aws_db_instance.main.address} -U ${var.db_username} -d postgres -f /rds-init.sql
+      aws ecs run-task \
+        --cluster ${aws_ecs_cluster.main.name} \
+        --task-definition ${aws_ecs_task_definition.db_init.arn} \
+        --launch-type FARGATE \
+        --network-configuration "awsvpcConfiguration={subnets=[\"${join("\",\"", data.aws_subnets.group_vpc.ids)}\"],securityGroups=[\"${aws_security_group.ecs.id}\"],assignPublicIp=\"ENABLED\"}" \
+        --region ${var.aws_region}
     EOF
   }
 }
+
 
