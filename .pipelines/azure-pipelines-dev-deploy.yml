@@ -3,7 +3,7 @@
 trigger:
   branches:
     include:
-      - dev # Trigger on pushes to the 'dev' branch
+      - development # Trigger on pushes to the 'development' branch
 
 variables:
   # AWS Configuration
@@ -22,7 +22,11 @@ variables:
   SERVICE_MCP_SERVER: 'healthcare-ai-dev-mcp-server'
 
   # Terraform Directory
-  TF_WORKING_DIR: 'CMPS411/infra/terraform'
+  TF_WORKING_DIR: 'infra/terraform'
+
+  # Database Configuration (Set these as secret variables in the pipeline UI)
+  DB_USERNAME: 'dbadmin'
+  # DB_PASSWORD: '(set as secret variable)'
 
 stages:
 - stage: TerraformApply
@@ -37,52 +41,33 @@ stages:
     - task: TerraformInstaller@0
       displayName: 'Install Terraform'
       inputs:
-        terraformVersion: 'latest' # Ensure compatibility with your .tf files
-
-    - task: AwsV2Task@1
-      displayName: 'AWS CLI Login'
-      inputs:
-        awsCommand: 'configure'
-        awsSubCommand: 'set'
-        awsCommandParameters: 'aws_access_key_id $(AWS_ACCESS_KEY_ID)'
-        awsCredentialProvider: 'serviceEndpoint' # Use AWS Service Connection
-        awsServiceConnections: 'AWS-Service-Connection' # Name of your AWS Service Connection in Azure DevOps
-
-    - task: AwsV2Task@1
-      displayName: 'AWS CLI Set Secret Access Key'
-      inputs:
-        awsCommand: 'configure'
-        awsSubCommand: 'set'
-        awsCommandParameters: 'aws_secret_access_key $(AWS_SECRET_ACCESS_KEY)'
-        awsCredentialProvider: 'serviceEndpoint'
-        awsServiceConnections: 'AWS-Service-Connection'
-
-    - task: Bash@3
-      displayName: 'Set AWS Region for CLI'
-      inputs:
-        script: |
-          aws configure set region $(AWS_REGION)
+        terraformVersion: 'latest'
 
     - script: |
+        set -e
         echo "##[group]Terraform Init"
-        terraform init -backend-config="bucket=capstone-dev-terraform" -backend-config="key=dev/terraform.tfstate" -backend-config="region=$(AWS_REGION)"
+        terraform init \
+          -backend-config="bucket=capstone-dev-terraform" \
+          -backend-config="key=dev/terraform.tfstate" \
+          -backend-config="region=$(AWS_REGION)"
         echo "##[endgroup]"
-      workingDirectory: $(TF_WORKING_DIR)
-      displayName: 'Terraform Init'
 
-    - script: |
         echo "##[group]Terraform Plan"
-        terraform plan -out=tfplan
+        terraform plan -out=tfplan \
+          -var="db_password=$(DB_PASSWORD)" \
+          -var="db_username=$(DB_USERNAME)" \
+          -var="aws_region=$(AWS_REGION)"
         echo "##[endgroup]"
-      workingDirectory: $(TF_WORKING_DIR)
-      displayName: 'Terraform Plan'
 
-    - script: |
         echo "##[group]Terraform Apply"
         terraform apply -auto-approve tfplan
         echo "##[endgroup]"
       workingDirectory: $(TF_WORKING_DIR)
-      displayName: 'Terraform Apply'
+      displayName: 'Terraform Init, Plan & Apply'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+        AWS_DEFAULT_REGION: $(AWS_REGION)
 
 - stage: BuildAndDeployApplications
   displayName: 'Build and Deploy Application Containers'
@@ -101,7 +86,7 @@ stages:
 
     - script: |
         echo "##[group]Build Chat UI Image"
-        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) CMPS411/chat-ui/
+        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) chat-ui/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
@@ -137,7 +122,7 @@ stages:
 
     - script: |
         echo "##[group]Build Orchestrator Image"
-        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) CMPS411/llm-orchestrator/
+        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) llm-orchestrator/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
@@ -173,7 +158,7 @@ stages:
 
     - script: |
         echo "##[group]Build MCP Server Image"
-        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) CMPS411/mcp-server/
+        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) mcp-server/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
