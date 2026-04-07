@@ -51,7 +51,7 @@ resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
 
   # OAuth settings - precisely matching manual configuration observed in state
   allowed_oauth_flows_user_pool_client = true
-  allowed_oauth_flows                  = ["code"] # Removed implicit to align
+  allowed_oauth_flows                  = ["code"]                     # Removed implicit to align
   allowed_oauth_scopes                 = ["email", "openid", "phone"] # Changed profile to phone to align
   supported_identity_providers         = ["COGNITO"]
 
