@@ -17,7 +17,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -724,3 +724,30 @@ async def list_conversations(
         conversations=summaries,
         count=len(summaries),
     )
+
+
+@app.delete(
+    "/api/conversation/{conversation_id}",
+    status_code=204,
+    tags=["Conversations"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid conversation_id format"},
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        404: {"model": ErrorResponse, "description": "Conversation not found"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+    },
+)
+@limiter.limit("100/minute")
+async def delete_conversation(
+    request: Request,
+    conversation_id: str,
+    service: ConversationService = Depends(get_conversation_service),
+) -> Response:
+    """Delete a conversation and all its messages. Returns 404 for missing or cross-user conversations."""
+    if not _CONV_ID_RE.match(conversation_id):
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected UUID.")
+    try:
+        await service.delete_conversation(conversation_id)
+    except ConversationNotFoundError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return Response(status_code=204)

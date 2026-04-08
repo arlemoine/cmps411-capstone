@@ -72,6 +72,16 @@ class AbstractConversationRepository(ABC):
         Unexpected I/O errors propagate normally.
         """
 
+    @abstractmethod
+    async def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
+        """Delete a conversation owned by user_id.
+
+        Returns True if the conversation existed and was deleted.
+        Returns False if the conversation does not exist or is not owned by user_id.
+        Both cases return False (non-enumerating — callers cannot distinguish them).
+        Unexpected I/O errors propagate normally.
+        """
+
     async def cleanup_old_conversations(self) -> int:
         """Evict expired conversations and return the count removed.
 

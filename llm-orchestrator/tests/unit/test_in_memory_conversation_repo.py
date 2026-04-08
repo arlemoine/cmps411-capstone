@@ -423,3 +423,100 @@ class TestListConversations:
 
         result = await repo.list_conversations(USER_A)
         assert all(r["conversation_id"] != conv_id for r in result)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# delete_conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestDeleteConversation:
+
+    @pytest.mark.asyncio
+    async def test_returns_true_for_owned_conversation(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        result = await repo.delete_conversation(conv_id, USER_A)
+
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_returns_false_for_nonexistent_conversation(self):
+        repo = InMemoryConversationRepository()
+
+        result = await repo.delete_conversation("conv_nonexistent1", USER_A)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_returns_false_for_cross_user(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        result = await repo.delete_conversation(conv_id, USER_B)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_and_cross_user_indistinguishable(self):
+        """Non-enumerating: both return False."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        cross_user = await repo.delete_conversation(conv_id, USER_B)
+        missing = await repo.delete_conversation("conv_doesnotexist", USER_A)
+
+        assert cross_user is False
+        assert missing is False
+
+    @pytest.mark.asyncio
+    async def test_second_delete_returns_false(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        first = await repo.delete_conversation(conv_id, USER_A)
+        second = await repo.delete_conversation(conv_id, USER_A)
+
+        assert first is True
+        assert second is False
+
+    @pytest.mark.asyncio
+    async def test_deleted_conversation_absent_from_get_history(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "hello")
+
+        await repo.delete_conversation(conv_id, USER_A)
+
+        assert await repo.get_history(conv_id, USER_A) is None
+
+    @pytest.mark.asyncio
+    async def test_deleted_conversation_absent_from_list_conversations(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        await repo.delete_conversation(conv_id, USER_A)
+
+        result = await repo.list_conversations(USER_A)
+        assert all(r["conversation_id"] != conv_id for r in result)
+
+    @pytest.mark.asyncio
+    async def test_owner_map_entry_removed_after_delete(self):
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+
+        await repo.delete_conversation(conv_id, USER_A)
+
+        assert conv_id not in repo._owner_map
+
+    @pytest.mark.asyncio
+    async def test_cross_user_delete_does_not_remove_conversation(self):
+        """Failed delete (wrong user) must leave the conversation intact."""
+        repo = InMemoryConversationRepository()
+        conv_id = await repo.create_conversation(USER_A)
+        await repo.add_message(conv_id, USER_A, "user", "still here")
+
+        await repo.delete_conversation(conv_id, USER_B)
+
+        assert await repo.get_history(conv_id, USER_A) is not None

@@ -135,6 +135,20 @@ class PostgresConversationRepository(AbstractConversationRepository):
             for row in rows
         ]
 
+    async def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
+        """Delete a conversation owned by user_id.
+
+        Returns True if deleted, False if not found or not owned (non-enumerating).
+        Cascades to messages and bookmarks via FK ON DELETE CASCADE.
+        """
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "DELETE FROM conversations WHERE id = $1::uuid AND user_id = $2::uuid RETURNING id",
+                conversation_id,
+                user_id,
+            )
+        return row is not None
+
     async def cleanup_old_conversations(self) -> int:
         """Delete conversations inactive for CONV_RETENTION_DAYS (default 30).
 

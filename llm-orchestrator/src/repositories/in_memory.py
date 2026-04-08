@@ -93,6 +93,21 @@ class InMemoryConversationRepository(AbstractConversationRepository):
             self._meta_map[conversation_id]["updated_at"] = datetime.now(timezone.utc)
             self._meta_map[conversation_id]["message_count"] += 1
 
+    async def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
+        """Delete a conversation owned by user_id.
+
+        Returns True if deleted, False if not found or not owned (non-enumerating).
+        """
+        if user_id is None or self._owner_map.get(conversation_id) != user_id:
+            return False
+        # Remove from ConversationManager backing store to prevent orphaned entries
+        # (_cm._conversations is accessed directly here as CM has no delete method;
+        # this is consistent with how tests access _cm._conversations directly)
+        self._cm._conversations.pop(conversation_id, None)
+        del self._owner_map[conversation_id]
+        self._meta_map.pop(conversation_id, None)
+        return True
+
     async def cleanup_old_conversations(self) -> int:
         """Evict TTL-expired conversations and purge their owner_map entries.
 

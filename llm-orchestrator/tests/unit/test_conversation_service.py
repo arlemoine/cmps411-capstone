@@ -26,6 +26,7 @@ def _make_repo() -> MagicMock:
     repo.get_history = AsyncMock()
     repo.add_message = AsyncMock()
     repo.list_conversations = AsyncMock()
+    repo.delete_conversation = AsyncMock()
     return repo
 
 
@@ -182,3 +183,41 @@ class TestListConversations:
         result = await service.list_conversations()
 
         assert result == []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# delete_conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestDeleteConversation:
+
+    @pytest.mark.asyncio
+    async def test_delegates_to_repo_with_bound_user_id(self):
+        """Service passes its bound user_id to repo — caller never provides identity."""
+        repo = _make_repo()
+        repo.delete_conversation.return_value = True
+        service = _make_service(repo)
+
+        await service.delete_conversation(CONV_ID)
+
+        repo.delete_conversation.assert_awaited_once_with(CONV_ID, USER_ID)
+
+    @pytest.mark.asyncio
+    async def test_raises_conversation_not_found_when_repo_returns_false(self):
+        repo = _make_repo()
+        repo.delete_conversation.return_value = False
+        service = _make_service(repo)
+
+        with pytest.raises(ConversationNotFoundError):
+            await service.delete_conversation(CONV_ID)
+
+    @pytest.mark.asyncio
+    async def test_returns_none_on_success(self):
+        repo = _make_repo()
+        repo.delete_conversation.return_value = True
+        service = _make_service(repo)
+
+        result = await service.delete_conversation(CONV_ID)
+
+        assert result is None
