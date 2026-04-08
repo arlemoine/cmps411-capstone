@@ -7,7 +7,7 @@ None returns into typed ConversationNotFoundError exceptions so route handlers
 deal only with exceptions, not None-checks.
 """
 
-from repositories.base import AbstractConversationRepository, ConversationNotFoundError
+from models import ConversationNotFoundError
 
 __all__ = ["ConversationService"]
 
@@ -23,7 +23,7 @@ class ConversationService:
     route handler code.
     """
 
-    def __init__(self, repo: AbstractConversationRepository, user_id: str) -> None:
+    def __init__(self, repo, user_id: str) -> None:
         self._repo = repo
         self._user_id = user_id
 

@@ -6,7 +6,6 @@ Provides:
 
 Token type: Cognito access tokens (not ID tokens).
 Access tokens carry sub + client_id + token_use; no email claim by default.
-The internal user_id DB resolution happens in PR C via the user_identities table.
 """
 
 import asyncio
@@ -30,7 +29,7 @@ class UserPrincipal:
     """Resolved identity from a verified Cognito access token.
 
     sub is the stable Cognito user UUID. It maps to user_identities.provider_user_id
-    in the user_data database (wired in PR C).
+    in the user_data database.
     """
 
     sub: str

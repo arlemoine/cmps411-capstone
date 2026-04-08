@@ -47,21 +47,17 @@ llm-orchestrator/
 ├── requirements.txt
 ├── pytest.ini
 ├── src/
-│   ├── main.py                 # FastAPI app, lifespan startup, routes, rate limiting
-│   ├── models.py               # Pydantic request/response models
-│   ├── auth.py                 # JWT verification, UserPrincipal, get_current_user
-│   ├── conversation_manager.py # In-memory store (retained for test fixtures only)
-│   ├── observability.py        # Structured events + metric payload helpers
-│   ├── repositories/
-│   │   ├── base.py             # AbstractConversationRepository, ConversationNotFoundError
-│   │   ├── postgres_conversation_repo.py  # PostgreSQL backend (runtime)
-│   │   └── in_memory.py        # In-memory adapter (test fixtures only)
+│   ├── main.py                       # FastAPI app, lifespan startup, routes, rate limiting
+│   ├── models.py                     # Pydantic request/response models
+│   ├── auth.py                       # JWT verification, UserPrincipal, get_current_user
+│   ├── observability.py              # Structured events + metric payload helpers
+│   ├── postgres_conversation_repo.py # PostgreSQL conversation backend
 │   └── services/
 │       ├── conversation_service.py  # User-scoped conversation access layer
-│       ├── bedrock_service.py  # Claude invocation via Bedrock Converse API
-│       ├── rag_service.py      # Bedrock KB retrieval + presigned S3 URLs
-│       ├── mcp_service.py      # MCP HTTP client + tool registry
-│       └── query_router.py     # Agentic orchestration loop
+│       ├── bedrock_service.py       # Claude invocation via Bedrock Converse API
+│       ├── rag_service.py           # Bedrock KB retrieval + presigned S3 URLs
+│       ├── mcp_service.py           # MCP HTTP client + tool registry
+│       └── query_router.py          # Agentic orchestration loop
 └── tests/
 ```
 

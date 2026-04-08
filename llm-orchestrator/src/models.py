@@ -1,7 +1,8 @@
 """
-Pydantic request and response models for the LLM Orchestrator API.
-Centralized here so main.py stays focused on routing/middleware,
-and so services can import shared types without circular dependencies.
+Pydantic request and response models, internal dataclasses, and domain
+exceptions for the LLM Orchestrator API. Centralized here so main.py stays
+focused on routing/middleware, and so services can import shared types without
+circular dependencies.
 """
 
 from dataclasses import dataclass, field
@@ -151,3 +152,14 @@ class ConverseResult:
     text: str = ""
     tool_requests: list["ToolRequest"] = field(default_factory=list)
     raw_message: dict = field(default_factory=dict)
+
+
+# ── Exceptions ────────────────────────────────────────────────────
+
+
+class ConversationNotFoundError(Exception):
+    """Raised when a conversation does not exist or the caller is not its owner.
+
+    These two cases are intentionally indistinguishable to prevent enumeration
+    of conversation IDs belonging to other users (non-enumerating 404 semantics).
+    """

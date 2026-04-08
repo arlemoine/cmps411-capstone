@@ -28,6 +28,7 @@ from slowapi.util import get_remote_address
 from models import (
     ConversationHistoryResponse,
     ConversationListResponse,
+    ConversationNotFoundError,
     ErrorResponse,
     HealthResponse,
     QueryErrorResponse,
@@ -49,8 +50,7 @@ from observability import (
     stage_timer_start,
 )
 from auth import UserPrincipal, get_current_user
-from repositories.base import ConversationNotFoundError
-from repositories.postgres_conversation_repo import PostgresConversationRepository
+from postgres_conversation_repo import PostgresConversationRepository
 from services.conversation_service import ConversationService
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError

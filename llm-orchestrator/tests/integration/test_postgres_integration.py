@@ -44,7 +44,7 @@ async def pool():
 
 @pytest_asyncio.fixture
 async def repo(pool):
-    from repositories.postgres_conversation_repo import PostgresConversationRepository
+    from postgres_conversation_repo import PostgresConversationRepository
     return PostgresConversationRepository(pool)
 
 
@@ -151,7 +151,7 @@ class TestConversationPersistence:
 
     @pytest.mark.asyncio
     async def test_conversation_persists_across_repo_instances(self, pool):
-        from repositories.postgres_conversation_repo import PostgresConversationRepository
+        from postgres_conversation_repo import PostgresConversationRepository
         from main import _provision_user
 
         sub = _test_sub()
@@ -202,7 +202,7 @@ class TestConversationPersistence:
 
     @pytest.mark.asyncio
     async def test_add_message_cross_user_raises_not_found(self, repo, pool):
-        from repositories.base import ConversationNotFoundError
+        from models import ConversationNotFoundError
         from main import _provision_user
 
         sub_a = _test_sub()

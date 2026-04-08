@@ -1,7 +1,7 @@
 """
 Unit tests for ConversationService.
 
-Uses a mock AbstractConversationRepository so these tests are fully isolated
+Uses a mock repository so these tests are fully isolated
 from storage implementation details.
 """
 
@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from repositories.base import ConversationNotFoundError
+from models import ConversationNotFoundError
 from services.conversation_service import ConversationService
 
 USER_ID = "user-sub-test"

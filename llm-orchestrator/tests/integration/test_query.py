@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from auth import UserPrincipal, get_current_user
 from models import QueryResponse, Source
-from repositories.in_memory import InMemoryConversationRepository
 from services.bedrock_service import BedrockServiceError
 from services.mcp_service import MCPServiceError
 from services.query_router import QueryRouterError
@@ -46,18 +45,14 @@ def query_client(client, mock_router):
 
     Builds on the existing 'client' fixture from conftest.py (User A, sub=test-sub-abc123)
     and injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
-    Also installs a fresh InMemoryConversationRepository so each test starts
-    with an empty, isolated conversation store.
+    Uses the real PostgresConversationRepository already wired at startup.
     """
     from main import app
 
     prior_router = getattr(app.state, "query_router", None)
-    prior_repo = getattr(app.state, "conversation_repo", None)
     app.state.query_router = mock_router
-    app.state.conversation_repo = InMemoryConversationRepository()
     yield client
     app.state.query_router = prior_router
-    app.state.conversation_repo = prior_repo
 
 
 # ── Behaviour tests (require query_client) ────────────────────────────────────

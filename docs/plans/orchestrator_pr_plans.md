@@ -82,7 +82,23 @@ Questions to consider:
 - Should the rate limit adjustment be documented prominently in the API spec so the frontend
   team knows what to expect?
 
-### PR F: Delete Conversation Endpoint
+### Cleanup PR: Remove In-Memory Layer Artifacts ✅ MERGED
+
+Removed all transitional infrastructure introduced in PRs B–C that was retained
+for test-only use after PostgreSQL became the mandatory runtime backend.
+
+- Deleted `conversation_manager.py` and `repositories/in_memory.py` (in-memory adapter
+  and the `ConversationManager` it wrapped)
+- Deleted `repositories/base.py` (`AbstractConversationRepository` ABC —
+  one concrete implementation remaining, abstraction no longer warranted)
+- Moved `ConversationNotFoundError` from `repositories/base.py` → `models.py`
+  (domain exception, not storage-layer)
+- Flattened `repositories/` subfolder — `postgres_conversation_repo.py` promoted to
+  `src/` alongside `auth.py`, `models.py`, etc.
+- Updated `test_query.py` to use the real `PostgresConversationRepository` instead of
+  injecting a fresh in-memory store per test
+
+### PR F: Delete Conversation Endpoint ✅ MERGED
 
 Goal:
 
