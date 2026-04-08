@@ -193,8 +193,10 @@ class TestCrossUserOwnership:
         assert first.status_code == 200
         conv_id_a = first.json()["conversation_id"]
 
-        # Override get_current_user to return a different principal (User B)
+        # Override get_current_user to return a different principal (User B),
+        # then restore the prior override so subsequent tests are not affected.
         user_b = UserPrincipal(sub="test-sub-user-b")
+        prior_override = app.dependency_overrides.get(get_current_user)
         app.dependency_overrides[get_current_user] = lambda: user_b
         try:
             with TestClient(app) as user_b_client:
@@ -203,9 +205,10 @@ class TestCrossUserOwnership:
                     json={"query": "Follow-up", "conversation_id": conv_id_a},
                 )
         finally:
-            # Remove the User B override. The conftest 'client' fixture re-installs
-            # the User A override for any subsequent test that requests it.
-            app.dependency_overrides.pop(get_current_user, None)
+            if prior_override is not None:
+                app.dependency_overrides[get_current_user] = prior_override
+            else:
+                app.dependency_overrides.pop(get_current_user, None)
 
         assert response.status_code == 404
         body = response.json()

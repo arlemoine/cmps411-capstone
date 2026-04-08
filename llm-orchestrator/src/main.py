@@ -97,6 +97,11 @@ def _rate_limit_key(request: Request) -> str:
     Hashing prevents the sub value from appearing in slowapi log output.
     Falls back to IP for unauthenticated requests (e.g. /health) or any
     token that cannot be decoded.
+
+    NOTE: The JWT payload is decoded WITHOUT signature verification here.
+    This is intentional — full verification happens in get_current_user().
+    The rate limit key only needs to be consistent per user; a forged sub
+    can affect rate limit fairness but not access control.
     """
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
@@ -148,9 +153,14 @@ async def _cleanup_loop(app: FastAPI) -> None:
     """Evict expired conversations every 15 minutes."""
     while True:
         await asyncio.sleep(15 * 60)
-        removed = await app.state.conversation_repo.cleanup_old_conversations()
-        if removed:
-            logger.info("Cleaned up %d expired conversation(s)", removed)
+        try:
+            removed = await app.state.conversation_repo.cleanup_old_conversations()
+            if removed:
+                logger.info("Cleaned up %d expired conversation(s)", removed)
+        except Exception as exc:
+            # Log and continue — a transient DB error must not permanently kill
+            # this task. The next iteration will retry in 15 minutes.
+            logger.error("Conversation cleanup failed (will retry in 15 min): %s", exc)
 
 
 @asynccontextmanager
