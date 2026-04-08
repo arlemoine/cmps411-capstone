@@ -39,6 +39,7 @@ All API endpoints require a valid Cognito JWT, except for the health check endpo
 - `POST /api/query` - Requires Bearer JWT
 - `GET /api/conversation/{conversation_id}` - Requires Bearer JWT
 - `GET /api/conversations` - Requires Bearer JWT
+- `DELETE /api/conversation/{conversation_id}` - Requires Bearer JWT
 
 **Error responses:**
 
@@ -386,6 +387,58 @@ Authorization: Bearer <token>
 
 ---
 
+### 5. Delete Conversation
+
+**Purpose:** Permanently delete a specific conversation and all its messages
+
+**Authentication:** Required
+
+```http
+DELETE /api/conversation/{conversation_id}
+```
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+```
+
+**Path Parameters:**
+
+- `conversation_id` (required): The UUID of the conversation to delete
+
+**Response (Success):**
+
+```text
+204 No Content
+(empty body)
+```
+
+**Error Response:**
+
+```json
+{
+  "error": "Conversation not found"
+}
+```
+
+**Status Codes:**
+
+- `204 No Content` - Conversation deleted successfully
+- `400 Bad Request` - Invalid `conversation_id` format (not a UUID)
+- `401 Unauthorized` - Missing, invalid, or expired token
+- `404 Not Found` - Conversation does not exist or is not owned by the authenticated user
+- `429 Too Many Requests` - Rate limit exceeded
+
+**Notes:**
+
+- Deletion cascades to all messages and bookmarks associated with the conversation
+- A second `DELETE` on the same `conversation_id` returns `404` — the operation is not idempotent once the resource is gone
+- Non-enumerating: `404` is returned for both missing and cross-user conversations; clients cannot distinguish the two cases
+- All error responses use `{"error": "..."}` — not FastAPI's default `{"detail": "..."}` shape
+
+---
+
 ## Request/Response Flow
 
 ### Typical Query Flow
@@ -648,6 +701,19 @@ curl http://localhost:8080/api/conversations \
 curl http://localhost:8080/api/conversation/invalid_id \
   -H "Authorization: Bearer $TOKEN"
 
+# Test 7c: Delete a conversation (replace UUID with a real conversation_id)
+curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN" \
+  -i
+
+# Expected: HTTP/1.1 204 No Content, empty body
+
+# Test 7d: Second delete on same ID (should return 404)
+curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN"
+
+# Expected: 404  {"error": "Conversation not found"}
+
 # Test 8: Query without token (should return 401)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
@@ -687,14 +753,14 @@ done
 
 ## Upcoming Work
 
-Planned API additions (delete conversation, response streaming, conversation title generation) are tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md).
+Planned API additions (response streaming, conversation title generation) are tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md).
 
 ---
 
 ## Notes
 
 - **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
-- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query` is limited to 20 requests per minute (Bedrock calls are expensive). Read-only conversation endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`) are limited to 100 requests per minute. Each endpoint has its own independent bucket — GET calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
+- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query` is limited to 20 requests per minute (Bedrock calls are expensive). Conversation management endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`, `DELETE /api/conversation/{id}`) are limited to 100 requests per minute. Each endpoint has its own independent bucket — conversation calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query

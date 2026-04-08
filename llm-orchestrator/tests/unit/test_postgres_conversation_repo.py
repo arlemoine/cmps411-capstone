@@ -398,3 +398,74 @@ class TestListConversations:
 
         assert isinstance(result[0]["message_count"], int)
         assert result[0]["message_count"] == 5
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# delete_conversation
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestDeleteConversation:
+
+    @pytest.mark.asyncio
+    async def test_returns_true_when_row_deleted(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.delete_conversation(_CONV_UUID, _USER_UUID)
+
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_returns_false_when_row_not_found(self):
+        pool, conn = _make_pool(fetchrow=None)
+        conn.fetchrow = AsyncMock(return_value=None)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.delete_conversation(_CONV_UUID, _USER_UUID)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_does_not_raise_when_row_not_found(self):
+        """Non-enumerating: missing and cross-user both return False, never raise."""
+        pool, conn = _make_pool(fetchrow=None)
+        conn.fetchrow = AsyncMock(return_value=None)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.delete_conversation(_CONV_UUID, _OTHER_USER_UUID)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_sql_contains_delete_and_returning(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        await repo.delete_conversation(_CONV_UUID, _USER_UUID)
+
+        sql = conn.fetchrow.call_args[0][0].upper()
+        assert "DELETE" in sql
+        assert "RETURNING" in sql
+
+    @pytest.mark.asyncio
+    async def test_sql_uses_uuid_cast_for_both_params(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        await repo.delete_conversation(_CONV_UUID, _USER_UUID)
+
+        call_args = conn.fetchrow.call_args[0]
+        assert "$1::uuid" in call_args[0]
+        assert "$2::uuid" in call_args[0]
+        assert call_args[1] == _CONV_UUID
+        assert call_args[2] == _USER_UUID

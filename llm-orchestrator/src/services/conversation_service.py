@@ -51,6 +51,17 @@ class ConversationService:
         """
         return await self._repo.list_conversations(self._user_id)
 
+    async def delete_conversation(self, conversation_id: str) -> None:
+        """Delete a conversation owned by the current user.
+
+        Raises:
+            ConversationNotFoundError: if the conversation does not exist or
+                is not owned by the current user (non-enumerating).
+        """
+        deleted = await self._repo.delete_conversation(conversation_id, self._user_id)
+        if not deleted:
+            raise ConversationNotFoundError(conversation_id)
+
     async def add_message(
         self,
         conversation_id: str,
