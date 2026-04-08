@@ -18,12 +18,12 @@ conversations.updated_at:
 import json
 import os
 
-from repositories.base import AbstractConversationRepository, ConversationNotFoundError
+from models import ConversationNotFoundError
 
-_MAX_CONTENT_LENGTH = 32_000  # matches ConversationManager.MAX_MESSAGE_LENGTH
+_MAX_CONTENT_LENGTH = 32_000
 
 
-class PostgresConversationRepository(AbstractConversationRepository):
+class PostgresConversationRepository:
 
     def __init__(self, pool) -> None:
         self._pool = pool

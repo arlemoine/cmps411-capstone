@@ -44,7 +44,7 @@ async def pool():
 
 @pytest_asyncio.fixture
 async def repo(pool):
-    from repositories.postgres_conversation_repo import PostgresConversationRepository
+    from postgres_conversation_repo import PostgresConversationRepository
     return PostgresConversationRepository(pool)
 
 
@@ -53,14 +53,27 @@ async def cleanup_test_rows(pool):
     """Remove rows created by each test after it completes."""
     yield
     async with pool.acquire() as conn:
-        await conn.execute(
-            "DELETE FROM user_identities "
-            "WHERE provider = 'cognito' AND provider_user_id LIKE $1",
-            f"{_TEST_SUB_PREFIX}%",
-        )
-        await conn.execute(
-            "DELETE FROM users WHERE id NOT IN (SELECT user_id FROM user_identities)"
-        )
+        async with conn.transaction():
+            # Capture test user IDs before deleting their identities so the
+            # users cleanup is scoped to test-created rows only — avoids the
+            # over-broad "DELETE orphaned users" pattern that could affect
+            # unrelated rows in a shared database.
+            rows = await conn.fetch(
+                "SELECT DISTINCT user_id FROM user_identities "
+                "WHERE provider = 'cognito' AND provider_user_id LIKE $1",
+                f"{_TEST_SUB_PREFIX}%",
+            )
+            test_user_ids = [r["user_id"] for r in rows]
+            await conn.execute(
+                "DELETE FROM user_identities "
+                "WHERE provider = 'cognito' AND provider_user_id LIKE $1",
+                f"{_TEST_SUB_PREFIX}%",
+            )
+            if test_user_ids:
+                await conn.execute(
+                    "DELETE FROM users WHERE id = ANY($1::uuid[])",
+                    test_user_ids,
+                )
 
 
 def _test_sub() -> str:
@@ -151,7 +164,7 @@ class TestConversationPersistence:
 
     @pytest.mark.asyncio
     async def test_conversation_persists_across_repo_instances(self, pool):
-        from repositories.postgres_conversation_repo import PostgresConversationRepository
+        from postgres_conversation_repo import PostgresConversationRepository
         from main import _provision_user
 
         sub = _test_sub()
@@ -202,7 +215,7 @@ class TestConversationPersistence:
 
     @pytest.mark.asyncio
     async def test_add_message_cross_user_raises_not_found(self, repo, pool):
-        from repositories.base import ConversationNotFoundError
+        from models import ConversationNotFoundError
         from main import _provision_user
 
         sub_a = _test_sub()

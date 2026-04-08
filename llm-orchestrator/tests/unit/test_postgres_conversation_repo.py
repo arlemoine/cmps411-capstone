@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from repositories.base import ConversationNotFoundError
-from repositories.postgres_conversation_repo import PostgresConversationRepository
+from models import ConversationNotFoundError
+from postgres_conversation_repo import PostgresConversationRepository
 
 # Canonical UUIDs used across tests
 _CONV_UUID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
