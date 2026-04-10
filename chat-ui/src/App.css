@@ -1,33 +1,13 @@
 :root {
-  --bg: light-dark(#F5F7FA, #19191a);
-  --panel: light-dark(#FFFFFF, #000000);
-  --text: light-dark(#1A202C, #b3b3b3);
-  --muted: light-dark(rgba(26, 32, 44, 0.70), rgba(171, 190, 226, 0.7));
-  --border: light-dark(rgba(26, 32, 44, 0.12), rgba(171, 190, 226, 0.12));
-  --borderStrong: light-dark(#e5e7eb, #737475);
-  --borderShadow:light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.04));
-  --borderShadowStrong: light-dark(rgba(0, 0, 0, 0.06), rgba(255,255,255,0.06));
-  --hover: light-dark(#dedede, #3c3c3c);
-  --shadow: 0 12px 30px light-dark(rgba(26, 32, 44, 0.12), rgba(171, 190, 226, 0.12));
-
-  --accent: #00B5D8;
-  --accentSoft: rgba(0, 181, 216, 0.14);
-  --accentSoftBorder: rgba(0,181,216,0.25);
-  --accentShadow: rgba(0,181,216,0.25);
-  --accentHover: #00a3c4;
-  --accentShadowHover: rgba(0,181,216,0.35);
-  --error: rgba(239, 68, 68, 0.35);
-  --errorBackground: rgba(239, 68, 68, 0.06);
-
   --radius: 18px;
-  color-scheme: light dark;
 } 
 
 *{ box-sizing: border-box; }
 
-body{
+[data-theme]{
   background: var(--bg);
   color: var(--text);
+  height: 100%;
 }
 
 /* Layout */
@@ -54,6 +34,7 @@ body{
   flex-direction: column;
   gap: 20px;
   overflow-y: auto;
+  border-radius: 0px 15px 15px 0px;
 }
 
 .sidebar-section{
@@ -330,7 +311,7 @@ body{
   border: 1px solid var(--borderStrong);
   padding: 0 16px;
   outline: none;
-  background: var(--panel);
+  background: var(--bg);
   color: var(--text);
   font-size: 15px;
   transition: all 120ms ease;

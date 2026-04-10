@@ -1,0 +1,33 @@
+import "./Toggle.css"
+
+/*
+handleChange and isChecked are required, as those control the true/false nature of the variable, 
+dataYes/No add clarifying text on the inside of the toggle, which will move when toggled to reveal the other choice.
+dataYes/NoColor determines the text's color. anything the 'color' tag takes should work.
+
+*/
+export const Toggle = ({ handleChange, isChecked, dataYes = "", dataNo = "", dataYesColor = "var(--text)", dataNoColor = "var(--text)"}) => {
+    return (
+        <div className="toggle-container">
+            <input
+                type="checkbox"
+                id="check"
+                className="toggle"
+                onChange={handleChange}
+                checked={isChecked}
+            />
+            <label className="toggle-label" htmlFor="check">
+                <span
+                    className="toggle-switch-inner"
+                    data-yes={dataYes}
+                    data-no={dataNo}
+                    style={{
+                        '--yes-color': dataYesColor,
+                        '--no-color': dataNoColor
+                    } as React.CSSProperties}
+                />
+                <span className="toggle-switch"/>
+            </label>
+        </div>
+    );
+}
