@@ -218,7 +218,7 @@ if (!isLoggedIn) {
           </div>
 
           <div className="sidebar-section sidebar-user card">
-            <Toggle isChecked={isDark} handleChange={() => setIsDark(!isDark)} dataYes="⏾" dataNo="☀" dataYesColor='var(--toggle-lightdark)' dataNoColor='var(--toggle-lightdark)'/>
+            <Toggle isChecked={isDark} handleChange={() => setIsDark(!isDark)} dataYes="⏾" dataNo="☀" dataYesColor='var(--toggle-lightdark)' dataNoColor='var(--toggle-lightdark)' dataNoBg='var(--accent)'/>
             <div className="user-info">
               <span className="muted">Logged in as</span>
               <span className="pill">{displayName}</span>
