@@ -92,7 +92,7 @@ resource "null_resource" "db_init" {
         --cluster ${aws_ecs_cluster.main.name} \
         --task-definition ${aws_ecs_task_definition.db_init.arn} \
         --launch-type FARGATE \
-        --network-configuration "awsvpcConfiguration={subnets=[${join(",", data.aws_subnets.group_vpc.ids)}],securityGroups=[${aws_security_group.ecs.id}],assignPublicIp=ENABLED}" \
+        --network-configuration "awsvpcConfiguration={subnets=[${join(",", formatlist("\\\"%s\\\"", data.aws_subnets.group_vpc.ids))}],securityGroups=[\\\"${aws_security_group.ecs.id}\\\"],assignPublicIp=ENABLED}" \
         --region ${var.aws_region}
     EOF
   }
