@@ -210,43 +210,41 @@ function App() {
 
 if (!isLoggedIn) {
   return (
-    <div data-theme={isDark ? "dark" : "light"} className="auth-wrapper">
-      <div className="auth-page">
-        <div className="auth-card card">
-          <img src={logo} alt="MedAI" style={{ maxWidth: 200, margin: '0 auto 32px', display: 'block' }} />
-          <h2 className="auth-title">Healthcare Chat</h2>
-          <p className="auth-subtitle">Please enter your credentials to continue</p>
+    <div data-theme={isDark ? "dark" : "light"} className="auth-page">
+      <div className="auth-card card">
+        <img src={logo} alt="MedAI" style={{ maxWidth: 200, margin: '0 auto 32px', display: 'block' }} />
+        <h2 className="auth-title">Healthcare Chat</h2>
+        <p className="auth-subtitle">Please enter your credentials to continue</p>
 
-          <form onSubmit={handleLogin} className="auth-form">
-            <div className="field">
-              <span>Username</span>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter username"
-                autoComplete='username'
-              />
+        <form onSubmit={handleLogin} className="auth-form">
+          <div className="field">
+            <span>Username</span>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Enter username"
+              autoComplete='username'
+            />
+          </div>
+          <div className="field">
+            <span>Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter password"
+              autoComplete='current-password'
+            />
+          </div>
+          {loginError && (
+            <div className="error">
+              <strong>Error:</strong> {loginError}
             </div>
-            <div className="field">
-              <span>Password</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password"
-                autoComplete='current-password'
-              />
-            </div>
-            {loginError && (
-              <div className="error">
-                <strong>Error:</strong> {loginError}
-              </div>
-            )}
+          )}
 
-            <button type="submit" className="btn btn-primary">Sign In</button>
-          </form>
-        </div>
+          <button type="submit" className="btn btn-primary">Sign In</button>
+        </form>
       </div>
     </div>
   )
@@ -254,129 +252,127 @@ if (!isLoggedIn) {
   const displayName = localStorage.getItem('username') || 'User'
 
   return (
-    <div data-theme={isDark ? "dark" : "light"} className="app-wrapper">
-      <div className="app">
-        {/* Left Sidebar */}
-        <aside className="sidebar card">
-          <div className="sidebar-section">
-            <img src={logo} alt="MedAI" className="sidebar-logo" />
-            <div className="sidebar-subtitle">Healthcare Chat</div>
-          </div>
+    <div data-theme={isDark ? "dark" : "light"} className="app">
+      {/* Left Sidebar */}
+      <aside className="sidebar card">
+        <div className="sidebar-section">
+          <img src={logo} alt="MedAI" className="sidebar-logo" />
+          <div className="sidebar-subtitle">Healthcare Chat</div>
+        </div>
 
-          <div className="sidebar-section">
-            <button className="btn btn-primary btn-new-chat">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M8 2v12M2 8h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-              </svg>
-              New Chat
-            </button>
-          </div>
+        <div className="sidebar-section">
+          <button className="btn btn-primary btn-new-chat">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 2v12M2 8h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+            </svg>
+            New Chat
+          </button>
+        </div>
 
-          <div className="sidebar-section chat-history">
-            <div className="chat-history-title">Recent Chats</div>
-            <div className="chat-history-list">
-              <div className="chat-history-item">Example conversation</div>
-              <div className="chat-history-item">Patient Summary</div>
-              <div className="chat-history-item">Clinical Question</div>
-            </div>
+        <div className="sidebar-section chat-history">
+          <div className="chat-history-title">Recent Chats</div>
+          <div className="chat-history-list">
+            <div className="chat-history-item">Example conversation</div>
+            <div className="chat-history-item">Patient Summary</div>
+            <div className="chat-history-item">Clinical Question</div>
           </div>
+        </div>
 
-          <div className="sidebar-section sidebar-user card">
-            <Toggle isChecked={isDark} handleChange={() => setIsDark(!isDark)} dataYes="⏾" dataNo="☀" dataYesColor='var(--toggle-lightdark)' dataNoColor='var(--toggle-lightdark)' dataNoBg='var(--accent)'/>
-            <div className="user-info">
-              <span className="muted">Logged in as</span>
-              <span className="pill">{displayName}</span>
-            </div>
-            <button onClick={handleLogout} className="btn btn-ghost btn-logout">Logout</button>
+        <div className="sidebar-section sidebar-user card">
+          <Toggle isChecked={isDark} handleChange={() => setIsDark(!isDark)} id="check" dataYes="⏾" dataNo="☀" dataYesColor='var(--toggle-lightdark)' dataNoColor='var(--toggle-lightdark)' dataNoBg='var(--accent)'/>
+          <div className="user-info">
+            <span className="muted">Logged in as</span>
+            <span className="pill">{displayName}</span>
           </div>
-        </aside>
+          <button onClick={handleLogout} className="btn btn-ghost btn-logout">Logout</button>
+        </div>
+      </aside>
 
-        {/* Right Main Content */}
-        <main className="main">
-          <div className="chat-wrapper">
-            <div className="messages-container card">
-              {messages.length === 0 ? (
-                <div className="empty-state">
-                  <p><strong>Welcome to Healthcare AI Chat</strong></p>
-                  <p>Ask questions about healthcare documents or patient data</p>
-                  <p className="muted">Connected to LLM Orchestrator (RAG + MCP)</p>
-                </div>
-              ) : (
-                messages.map((msg, idx) => (
-                  <div key={idx} className={`message ${msg.sender}`}>
-                    <div className="message-content">
-                      <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> <Markdown remarkPlugins={[remarkGfm]}>{msg.text}</Markdown>
-                    </div>
-                    {msg.sources && msg.sources.length > 0 && (
-                      <div className="sources">
-                        <strong>Sources:</strong>
-                        <ul>
-                          {msg.sources.map((source, sourceIdx) => (
-                            <li key={sourceIdx}>
-                              {source.url ? (
-                                <a href={source.url} target="_blank" rel="noopener noreferrer">
-                                  {source.citation}
-                                </a>
-                              ) : (
-                                source.citation
-                              )}
-                              {' '}[{source.type.toUpperCase()}]
-                              {source.title && ` - ${source.title}`}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-              {isLoading && !isStreaming && (
-                <div className="message ai">
+      {/* Right Main Content */}
+      <main className="main">
+        <div className="chat-wrapper">
+          <div className="messages-container card">
+            {messages.length === 0 ? (
+              <div className="empty-state">
+                <p><strong>Welcome to Healthcare AI Chat</strong></p>
+                <p>Ask questions about healthcare documents or patient data</p>
+                <p className="muted">Connected to LLM Orchestrator (RAG + MCP)</p>
+              </div>
+            ) : (
+              messages.map((msg, idx) => (
+                <div key={idx} className={`message ${msg.sender}`}>
                   <div className="message-content">
-                    <strong>AI:</strong> <em>Thinking...</em>
+                    <strong>{msg.sender === 'user' ? 'You' : 'AI'}:</strong> <Markdown remarkPlugins={[remarkGfm]}>{msg.text}</Markdown>
                   </div>
+                  {msg.sources && msg.sources.length > 0 && (
+                    <div className="sources">
+                      <strong>Sources:</strong>
+                      <ul>
+                        {msg.sources.map((source, sourceIdx) => (
+                          <li key={sourceIdx}>
+                            {source.url ? (
+                              <a href={source.url} target="_blank" rel="noopener noreferrer">
+                                {source.citation}
+                              </a>
+                            ) : (
+                              source.citation
+                            )}
+                            {' '}[{source.type.toUpperCase()}]
+                            {source.title && ` - ${source.title}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-
-            {preview && (
-              <div className="preview">
-                <img src={preview as string} alt="Upload preview" />
+              ))
+            )}
+            {isLoading && !isStreaming && (
+              <div className="message ai">
+                <div className="message-content">
+                  <strong>AI:</strong> <em>Thinking...</em>
+                </div>
               </div>
             )}
+          </div>
 
-            <div className="input-container card">
-              <div className="input-row">
+          {preview && (
+            <div className="preview">
+              <img src={preview as string} alt="Upload preview" />
+            </div>
+          )}
+
+          <div className="input-container card">
+            <div className="input-row">
+              <input
+                type="text"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && !isLoading && !isStreaming && handleSend()}
+                placeholder="Type a message..."
+                disabled={isLoading || isStreaming}
+                className="message-input"
+              />
+              <label htmlFor="file" className="icon-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+                </svg>
                 <input
-                  type="text"
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && !isLoading && !isStreaming && handleSend()}
-                  placeholder="Type a message..."
-                  disabled={isLoading || isStreaming}
-                  className="message-input"
+                  id="file"
+                  type="file"
+                  name="image"
+                  onChange={handleOnChange}
                 />
-                <label htmlFor="file" className="icon-btn">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
-                  </svg>
-                  <input
-                    id="file"
-                    type="file"
-                    name="image"
-                    onChange={handleOnChange}
-                  />
-                </label>
-                <button onClick={handleSend} className="btn btn-send" disabled={isLoading || isStreaming}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
-                  </svg>
-                </button>
-              </div>
+              </label>
+              <button onClick={handleSend} className="btn btn-send" disabled={isLoading || isStreaming}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+                </svg>
+              </button>
             </div>
           </div>
-        </main>
-      </div>
+        </div>
+      </main>
     </div>
   )
 }

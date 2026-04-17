@@ -27,6 +27,7 @@ body {
   --borderShadowStrong: rgba(255,255,255,0.06);
   --hover: #3c3c3c;
   --shadow: 0 12px 30px rgba(171, 190, 226, 0.12);
+  --toggle: #dedede;
 
   --accent: #00B5D8;
   --accentSoft: rgba(0, 181, 216, 0.14);
@@ -54,6 +55,7 @@ body {
   --borderShadowStrong: rgba(0, 0, 0, 0.06);
   --hover: #dedede;
   --shadow: 0 12px 30px rgba(26, 32, 44, 0.12);
+  --toggle: #dedede;
 
   --accent: #00B5D8;
   --accentSoft: rgba(0, 181, 216, 0.14);

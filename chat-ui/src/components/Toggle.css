@@ -57,7 +57,7 @@ input.toggle {
     display: block;
     width: 24px;
     margin: 5px;
-    background: #dedede;
+    background: var(--toggle);
     position: absolute;
     top: 0;
     bottom: 0;
