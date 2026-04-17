@@ -494,7 +494,10 @@ class BedrockService:
             # If Bedrock errors mid-stream while the drain thread is stalled on a network
             # read, this await can block the event loop for up to read_timeout (60 s).
             # This is a known, bounded consequence of the boto3 threading bridge.
-            await asyncio.wrap_future(executor_future)
+            try:
+                await asyncio.wrap_future(executor_future)
+            except Exception as exc:
+                raise BedrockServiceError(f"Bedrock stream drain error: {exc}") from exc
 
     async def converse_streaming(
         self,

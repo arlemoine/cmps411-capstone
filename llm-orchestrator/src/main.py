@@ -122,6 +122,16 @@ def _rate_limit_key(request: Request) -> str:
 limiter = Limiter(key_func=_rate_limit_key)
 
 
+def _shared_query_key(request: Request) -> str:
+    """Shared rate-limit key for /api/query and /api/query/stream.
+
+    slowapi partitions buckets by route function name by default, which would
+    give each endpoint its own 20/min window. Prefixing with a fixed namespace
+    collapses both routes into one shared bucket so the combined cap is 20/min.
+    """
+    return f"shared_query:{_rate_limit_key(request)}"
+
+
 def _resolve_request_id(request: Request) -> str:
     """Resolve request_id from headers, falling back to a generated value."""
     request_id = request.headers.get(_REQUEST_ID_HEADER) or request.headers.get(_TRACE_ID_HEADER)
@@ -512,7 +522,7 @@ async def health_check() -> HealthResponse:
         503: {"model": ErrorResponse, "description": "Service unavailable"},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("20/minute", key_func=_shared_query_key)
 async def query_endpoint(
     request: Request,
     body: QueryRequest,
@@ -702,7 +712,7 @@ async def query_endpoint(
         503: {"model": ErrorResponse},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("20/minute", key_func=_shared_query_key)
 async def query_stream_endpoint(
     request: Request,
     body: QueryRequest,
@@ -793,7 +803,12 @@ async def query_stream_endpoint(
                 await service.add_message(conv_id, "user", body.query)
                 if full_text.strip():
                     await service.add_message(conv_id, "assistant", full_text, sources=current_sources)
-                message_saved = True
+                    message_saved = True
+                else:
+                    logger.warning(
+                        "Stream for %s produced empty response — assistant message not persisted",
+                        conv_id,
+                    )
             except Exception as exc:
                 logger.error("Failed to persist messages for %s: %s", conv_id, exc)
 

@@ -27,7 +27,10 @@ class PostgresConversationRepository:
 
     def __init__(self, pool) -> None:
         self._pool = pool
-        self._retention_days = int(os.getenv("CONV_RETENTION_DAYS", "30"))
+        retention_days = int(os.getenv("CONV_RETENTION_DAYS", "30"))
+        if retention_days <= 0:
+            raise ValueError(f"CONV_RETENTION_DAYS must be a positive integer, got {retention_days}")
+        self._retention_days = retention_days
 
     async def create_conversation(self, user_id: str) -> str:
         async with self._pool.acquire() as conn:

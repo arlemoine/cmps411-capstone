@@ -92,6 +92,7 @@ def measure_streaming(query_text: str) -> dict:
     ttfp_ms: float | None = None
     ttft_ms: float | None = None
     ttfc_ms: float | None = None
+    first_text_delta_ms: float | None = None
 
     all_events: list[dict] = []
     last_tool_done_time: float | None = None
@@ -127,15 +128,11 @@ def measure_streaming(query_text: str) -> dict:
                         if etype == "text_delta":
                             text_chunk = evt.get("data", {}).get("text", "")
                             full_text += text_chunk
-                            # TTFT = first text_delta after last tool_done
-                            # (or any text_delta if no tools were called)
-                            if ttft_ms is None and (not seen_tool_done or last_tool_done_time is not None):
-                                # Only record TTFT once we're past all tool calls
-                                # If no tool_done seen yet: this is preamble, skip
-                                if not seen_tool_done:
-                                    pass  # preamble before tools — not the answer
-                                else:
-                                    ttft_ms = (now - t_start) * 1000
+                            if first_text_delta_ms is None:
+                                first_text_delta_ms = (now - t_start) * 1000
+                            # TTFT = first text_delta after the last tool_done
+                            if ttft_ms is None and seen_tool_done and last_tool_done_time is not None:
+                                ttft_ms = (now - t_start) * 1000
 
                         if etype == "sources":
                             sources = evt.get("data", {}).get("sources", [])
@@ -143,15 +140,10 @@ def measure_streaming(query_text: str) -> dict:
                         if etype == "done":
                             ttfc_ms = (now - t_start) * 1000
 
-    # Edge case: query with no tool calls — all text_delta events are the answer.
-    # Re-scan events to find first text_delta if TTFT was never set.
+    # For no-tool queries, all text_delta events are the answer — use the exact
+    # first-token timestamp recorded during the loop rather than an approximation.
     if ttft_ms is None and not seen_tool_done:
-        for evt in all_events:
-            if evt.get("type") == "text_delta":
-                # We can't recover the exact timestamp post-hoc, so use TTFP as lower bound.
-                # This means TTFT = TTFP for pure-RAG single-turn queries with no preamble.
-                ttft_ms = ttfp_ms
-                break
+        ttft_ms = first_text_delta_ms
 
     return {
         "ttfp_ms": round(ttfp_ms, 1) if ttfp_ms is not None else None,
