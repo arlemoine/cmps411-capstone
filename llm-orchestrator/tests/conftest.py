@@ -7,10 +7,35 @@ argument list. Fixtures defined here are available to every test in this
 directory and all subdirectories.
 """
 
+import json
 import os
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+
+
+def parse_sse_events(response) -> list[dict]:
+    """Parse an SSE response body into a list of {type, data} dicts."""
+    events, buffer = [], ""
+    for chunk in response.iter_bytes():
+        buffer += chunk.decode()
+        parts = buffer.split("\n\n")
+        buffer = parts.pop()
+        for part in parts:
+            if not part.strip():
+                continue
+            evt: dict = {}
+            for line in part.strip().split("\n"):
+                if line.startswith("event: "):
+                    evt["type"] = line[7:].strip()
+                elif line.startswith("data: "):
+                    try:
+                        evt["data"] = json.loads(line[6:].strip())
+                    except json.JSONDecodeError:
+                        pass
+            if "type" in evt:
+                events.append(evt)
+    return events
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -45,15 +70,18 @@ async def clean_test_users():
     Cascades: deleting from user_identities orphans users rows, which are
     then cleaned up by the second DELETE.
 
-    async fixture avoids asyncio.run() which raises RuntimeError when called
-    inside an already-running event loop (asyncio_mode = auto in pytest.ini).
+    Opens a fresh asyncpg connection for cleanup so it is not affected by
+    the app pool being closed at the end of the TestClient session.
     """
     yield
 
-    from main import app
-    pool = getattr(app.state, "db_pool", None)
-    if pool:
-        async with pool.acquire() as conn:
+    import asyncpg
+    db_url = os.environ.get("USER_DB_URL")
+    if not db_url:
+        return
+    try:
+        conn = await asyncpg.connect(db_url)
+        try:
             await conn.execute(
                 "DELETE FROM user_identities "
                 "WHERE provider = 'cognito' AND provider_user_id LIKE 'test-%'"
@@ -62,6 +90,10 @@ async def clean_test_users():
                 "DELETE FROM users "
                 "WHERE id NOT IN (SELECT user_id FROM user_identities)"
             )
+        finally:
+            await conn.close()
+    except Exception:
+        pass  # Best-effort cleanup — never fail the test run
 
 
 @pytest.fixture

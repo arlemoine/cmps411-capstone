@@ -15,7 +15,7 @@ The LLM Orchestrator is the brain of the system. It receives queries from the Ch
 
 **Tech stack:** Python, FastAPI, boto3 (AWS SDK)
 
-**Status:** Phase 2 complete — agentic routing with MCP + RAG tool integration, JWT auth, and PostgreSQL conversation persistence
+**Status:** Phase 3 (streaming) — response streaming via SSE, conversation management (list, rename, delete), JWT auth, PostgreSQL persistence
 
 ## Setup & Development
 
@@ -63,18 +63,24 @@ llm-orchestrator/
 
 ### Request Flow
 
-A query from the Chat UI (`POST /api/query`) follows this path:
+**Streaming path (recommended — `POST /api/query/stream`):**
 
-1. `main.py:query_endpoint` verifies the JWT, resolves the internal user ID, and validates the request.
+1. `main.py:stream_query_endpoint` verifies the JWT, resolves the internal user ID, and validates the request.
 2. `ConversationService` retrieves existing conversation history from PostgreSQL (or creates a new conversation).
-3. `query_router.process()` initiates an agentic Bedrock `tool_use` loop, where Bedrock decides whether to call RAG and/or MCP tools.
-4. `rag_service.retrieve()` or `mcp_service.call_tool()` fetch data as needed.
-5. `query_router` assembles sources and Bedrock generates the final cited response.
-6. `ConversationService` persists the user message and assistant response to PostgreSQL.
+3. `query_router.process_stream()` initiates an agentic Bedrock `tool_use` loop and yields SSE events (`text_delta`, `tool_start`, `tool_done`, `sources`) as they occur.
+4. `rag_service.retrieve()` or `mcp_service.call_tool()` fetch data as needed; each call fires `tool_start` / `tool_done` events.
+5. After the stream completes, `ConversationService` persists the user message and assistant response to PostgreSQL; a `done` event is emitted.
+
+**Legacy blocking path (`POST /api/query`):**
+
+1–4. Same as above, but via `query_router.process()` which blocks until the full response is assembled.
+5. `ConversationService` persists messages and returns a single JSON `QueryResponse`.
 
 ## API Specification
 
 The full API contract, including endpoints, authentication, request/response schemas, and `curl` examples, is detailed in the [LLM Orchestrator API Specification](../../docs/api_specification.md).
+
+> **New frontend integrations must use `POST /api/query/stream`.** The spec includes SSE event schemas, TypeScript examples, and a detailed event reference.
 
 ## Observability
 

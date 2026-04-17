@@ -1,13 +1,33 @@
 """Integration tests for GET /api/conversation/{conversation_id}."""
 
 import asyncio
+import os
 
+import asyncpg
 from fastapi.testclient import TestClient
 
 
 # User A is the sub injected by the conftest 'client' fixture
 _USER_A_SUB = "test-sub-abc123"
 _USER_B_SUB = "test-sub-user-b"
+
+_DB_URL = os.environ.get("USER_DB_URL", "postgresql://dev:devpass@database:5432/user_data")
+
+
+def _run_with_fresh_pool(coro_fn):
+    """Run an async function that receives a fresh asyncpg pool.
+
+    Creates its own event loop and asyncpg pool so it is never bound to the
+    TestClient's internal loop. Safe to call from any sync test helper.
+    """
+    async def _run():
+        pool = await asyncpg.create_pool(_DB_URL)
+        try:
+            return await coro_fn(pool)
+        finally:
+            await pool.close()
+
+    return asyncio.run(_run())
 
 
 def _seed_conversation(app, cognito_sub: str, content: str) -> str:
@@ -16,19 +36,18 @@ def _seed_conversation(app, cognito_sub: str, content: str) -> str:
     Resolves the internal users.id for cognito_sub (JIT-provisioning on first
     call) before seeding, so the repo receives a valid UUID as user_id.
 
-    Uses asyncio.run() so sync tests can set up async repo state without
-    requiring the test itself to be async.
+    Uses a fresh asyncpg pool so it is not bound to the TestClient's event loop.
     """
-    async def _create():
+    async def _create(pool):
         from main import _provision_user
-        user_id = await _provision_user(app.state.db_pool, cognito_sub)
-        conv_id = await app.state.conversation_repo.create_conversation(user_id)
-        await app.state.conversation_repo.add_message(
-            conv_id, user_id, "user", content
-        )
+        from postgres_conversation_repo import PostgresConversationRepository
+        repo = PostgresConversationRepository(pool)
+        user_id = await _provision_user(pool, cognito_sub)
+        conv_id = await repo.create_conversation(user_id)
+        await repo.add_message(conv_id, user_id, "user", content)
         return conv_id
 
-    return asyncio.run(_create())
+    return _run_with_fresh_pool(_create)
 
 
 class TestGetConversation:

@@ -5,6 +5,7 @@ focused on routing/middleware, and so services can import shared types without
 circular dependencies.
 """
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, List, Literal, Optional
@@ -173,3 +174,14 @@ class ConversationNotFoundError(Exception):
     These two cases are intentionally indistinguishable to prevent enumeration
     of conversation IDs belonging to other users (non-enumerating 404 semantics).
     """
+
+
+# ── SSE Helpers ───────────────────────────────────────────────────
+
+
+def format_sse(event_type: str, data: dict) -> str:
+    """Format a single SSE event as wire-protocol string.
+
+    Output: ``event: <type>\\ndata: <json>\\n\\n``
+    """
+    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"

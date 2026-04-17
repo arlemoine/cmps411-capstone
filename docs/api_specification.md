@@ -6,11 +6,12 @@ The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abs
 
 **Scope:**
 
-- Non-streaming request/response
+- Streaming SSE query endpoint (recommended) and legacy blocking endpoint
 - Persistent conversation storage (PostgreSQL `user_data` database)
 - Simple health check
-- Query endpoint with citations
+- Query endpoints with citations
 - Auto-generated conversation IDs
+- Conversation management (list, rename, delete)
 
 **Design Principles:**
 
@@ -36,9 +37,11 @@ All API endpoints require a valid Cognito JWT, except for the health check endpo
 
 **Protected endpoints:**
 
-- `POST /api/query` - Requires Bearer JWT
+- `POST /api/query/stream` - Requires Bearer JWT (**recommended**)
+- `POST /api/query` - Requires Bearer JWT (legacy)
 - `GET /api/conversation/{conversation_id}` - Requires Bearer JWT
 - `GET /api/conversations` - Requires Bearer JWT
+- `PATCH /api/conversation/{conversation_id}` - Requires Bearer JWT
 - `DELETE /api/conversation/{conversation_id}` - Requires Bearer JWT
 
 **Error responses:**
@@ -63,7 +66,7 @@ The frontend (React) and backend (FastAPI) run on different ports, which browser
 **CORS Settings:**
 
 - **Allowed Origins**: Frontend URLs (e.g., `http://localhost:3000`, `http://localhost:5173`)
-- **Allowed Methods**: `GET`, `POST`, `DELETE`, `OPTIONS`
+- **Allowed Methods**: `GET`, `POST`, `PATCH`, `DELETE`, `OPTIONS`
 - **Allowed Headers**: `Content-Type`, `Authorization`, `X-Request-ID`, `X-Trace-ID`
 - **Allow Credentials**: `false`
 - **Max Age**: 600 seconds (cache preflight requests for 10 minutes)
@@ -80,6 +83,20 @@ Browsers automatically send OPTIONS requests before POST/DELETE requests with cu
 ---
 
 ## Endpoints
+
+### Quick Reference
+
+| # | Method | Path | Auth | Rate Limit | Purpose |
+|---|--------|------|------|------------|---------|
+| 1 | GET | /health | No | — | Health check |
+| 2 | POST | /api/query/stream | Yes | 20/min | **Recommended**: streaming SSE query |
+| 3 | POST | /api/query | Yes | 20/min | Legacy: blocking JSON query |
+| 4 | GET | /api/conversation/{id} | Yes | 100/min | Get conversation history |
+| 5 | GET | /api/conversations | Yes | 100/min | List all user conversations |
+| 6 | PATCH | /api/conversation/{id} | Yes | 100/min | Rename a conversation |
+| 7 | DELETE | /api/conversation/{id} | Yes | 100/min | Delete a conversation |
+
+---
 
 ### 1. Health Check
 
@@ -108,9 +125,144 @@ GET /health
 
 ---
 
-### 2. Send Query
+### 2. Stream Query (Recommended)
 
-**Purpose:** Submit a user query and receive AI-generated response
+> **New frontend integrations must use this endpoint.** The blocking `/api/query` endpoint is retained for backward compatibility only. Streaming delivers the first visible response token 10–30 seconds earlier (measured: TTFP ~1.6–1.9s streaming vs 16–36s blocking).
+
+**Purpose:** Submit a user query and receive an AI-generated response as a stream of Server-Sent Events
+
+**Authentication:** Required
+
+```http
+POST /api/query/stream
+```
+
+**Request Headers:**
+
+```text
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+**Request Body:**
+
+```json
+{
+  "query": "What is patient 12345's current blood pressure?",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+}
+```
+
+Field details are identical to `POST /api/query` — see §3 below.
+
+**Response:**
+
+`200 OK` with headers:
+```text
+Content-Type: text/event-stream
+Cache-Control: no-cache
+X-Accel-Buffering: no
+```
+
+**SSE Wire Format:**
+
+Each event is two lines followed by a blank line:
+
+```text
+event: <type>
+data: <json>
+
+```
+
+**SSE Event Reference:**
+
+| Event | Data fields | When emitted |
+|-------|-------------|--------------|
+| `text_delta` | `text: string` | Per LLM token — preamble before tool calls and the final answer |
+| `tool_start` | `tool: string`, `tool_use_id: string`, `iteration: number` | Before each tool call dispatches |
+| `tool_done` | `tool: string`, `tool_use_id: string`, `elapsed_ms: number`, `iteration: number` | After each tool call completes |
+| `sources` | `sources: Source[]` | Once, after the final answer is assembled |
+| `done` | `conversation_id: string`, `message_saved: boolean` | Last event on success; conversation is persisted before this fires |
+| `error` | `error: string`, `error_class: string`, `conversation_id: string` | On exception; stream ends after this event |
+
+`error_class` values: `BedrockServiceError`, `MCPServiceError`, `RAGServiceError`, `QueryRouterError`, `InternalError`
+
+**Notes on event ordering:**
+
+- `tool_start` / `tool_done` pairs repeat for each tool call iteration
+- Multiple `tool_start` events may fire before their corresponding `tool_done` events (tools are dispatched in parallel within an iteration)
+- `sources` always precedes `done`
+- After an `error` event no further events follow
+
+**Error Handling:**
+
+- **Pre-stream errors** (before any bytes are sent): standard HTTP JSON response — `401`, `404`, `422`, `503`
+- **In-stream errors**: `error` SSE event is emitted; the stream terminates; conversation is not persisted
+
+**Status Codes:**
+
+- `200 OK` — Stream started successfully (errors during streaming are sent as `error` SSE events)
+- `400 Bad Request` — Invalid request format. Response: `{"error": "..."}`
+- `401 Unauthorized` — Missing, invalid, or expired token. Response: `{"error": "..."}`
+- `404 Not Found` — `conversation_id` not found or not owned. Response: `{"error": "..."}`
+- `422 Unprocessable Entity` — Validation failure (empty query, invalid UUID). Response: `{"error": "..."}`
+- `429 Too Many Requests` — Rate limit exceeded
+- `503 Service Unavailable` — Service not configured. Response: `{"error": "..."}`
+
+**curl Example:**
+
+```bash
+curl -N -X POST http://localhost:8080/api/query/stream \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "Introduce yourself in one sentence."}'
+```
+
+**TypeScript Client Example:**
+
+```typescript
+async function* streamQuery(query: string, token: string, conversationId?: string) {
+  const res = await fetch(`${API_BASE_URL}/api/query/stream`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ query, conversation_id: conversationId }),
+  });
+
+  if (!res.ok) {
+    const errorData = await res.json();
+    throw new QueryError(errorData.error, res.status, errorData.conversation_id);
+  }
+
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const parts = buf.split('\n\n');
+    buf = parts.pop()!;
+    for (const part of parts) {
+      const eventLine = part.match(/^event: (.+)$/m)?.[1];
+      const dataLine = part.match(/^data: (.+)$/m)?.[1];
+      if (eventLine && dataLine) {
+        yield { type: eventLine, data: JSON.parse(dataLine) } as StreamEvent;
+      }
+    }
+  }
+}
+```
+
+---
+
+### 3. Send Query (Legacy)
+
+> **Legacy endpoint — use `/api/query/stream` for new integrations.** This endpoint blocks until the full response is assembled (typically 16–36 seconds). It is retained for backward compatibility.
+
+**Purpose:** Submit a user query and receive AI-generated response as a single JSON object
 
 **Authentication:** Required
 
@@ -249,7 +401,7 @@ This is important for mid-conversation errors — the client should preserve the
 
 ---
 
-### 3. Get Conversation History
+### 4. Get Conversation History
 
 **Purpose:** Retrieve conversation history for a specific conversation ID
 
@@ -330,7 +482,7 @@ Authorization: Bearer <token>
 
 ---
 
-### 4. List Conversations
+### 5. List Conversations
 
 **Purpose:** List all conversations owned by the authenticated user
 
@@ -387,7 +539,95 @@ Authorization: Bearer <token>
 
 ---
 
-### 5. Delete Conversation
+### 6. Rename Conversation
+
+**Purpose:** Update the display title of a conversation
+
+**Authentication:** Required
+
+```http
+PATCH /api/conversation/{conversation_id}
+```
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+**Path Parameters:**
+
+- `conversation_id` (required): The UUID of the conversation to rename
+
+**Request Body:**
+
+```json
+{
+  "title": "Patient 12345 — Blood Pressure Discussion"
+}
+```
+
+**Field Details:**
+
+- `title` (required): New display title, 1–200 characters
+
+**Response (Success):**
+
+```text
+204 No Content
+(empty body)
+```
+
+**Error Responses:**
+
+```json
+{
+  "error": "Conversation not found"
+}
+```
+
+**Status Codes:**
+
+- `204 No Content` - Title updated successfully
+- `400 Bad Request` - Invalid `conversation_id` format (not a UUID)
+- `401 Unauthorized` - Missing, invalid, or expired token
+- `404 Not Found` - Conversation does not exist or is not owned by the authenticated user
+- `422 Unprocessable Entity` - `title` is empty, exceeds 200 characters, or field is missing
+- `429 Too Many Requests` - Rate limit exceeded
+
+**Notes:**
+
+- Non-enumerating: `404` is returned for both missing and cross-user conversations
+- All error responses use `{"error": "..."}` shape
+
+**TypeScript Example:**
+
+```typescript
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  token: string,
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/conversation/${conversationId}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title }),
+  });
+
+  if (!response.ok) {
+    const errorData: ErrorResponse = await response.json();
+    throw new Error(errorData.error);
+  }
+}
+```
+
+---
+
+### 7. Delete Conversation
 
 **Purpose:** Permanently delete a specific conversation and all its messages
 
@@ -441,17 +681,31 @@ Authorization: Bearer <token>
 
 ## Request/Response Flow
 
-### Typical Query Flow
+### Streaming Query Flow (Recommended)
+
+```text
+1. Frontend → POST /api/query/stream
+   { "query": "Does patient 123 meet diabetes protocol criteria?" }
+
+2. Orchestrator begins streaming immediately:
+   event: text_delta      data: {"text": "Let me check "}
+   event: tool_start      data: {"tool": "get_patient_full_info", "tool_use_id": "toolu_01", "iteration": 1}
+   event: tool_done       data: {"tool": "get_patient_full_info", "elapsed_ms": 312.4, "iteration": 1}
+   event: text_delta      data: {"text": "Yes, patient 123 meets the criteria [1][2]..."}
+   event: sources         data: {"sources": [...]}
+   event: done            data: {"conversation_id": "3fa85f64-...", "message_saved": true}
+```
+
+### Legacy Blocking Query Flow
 
 ```text
 1. Frontend → POST /api/query
-   {
-     "query": "Does patient 123 meet diabetes protocol criteria?"
-   }
+   { "query": "Does patient 123 meet diabetes protocol criteria?" }
 
-2. Orchestrator: routes query through available tools (RAG document search and/or MCP patient data), assembles results, and calls Bedrock to generate a cited response
+2. Orchestrator: routes query through available tools (RAG + MCP), assembles results,
+   calls Bedrock to generate a cited response (blocks 16–36 seconds)
 
-3. Orchestrator → Frontend Response
+3. Orchestrator → Frontend (single JSON response)
    {
      "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
      "response": "Yes, patient 123 meets the criteria [1][2]...",
@@ -472,6 +726,8 @@ Authorization: Bearer <token>
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
 
+// ── Shared types ──────────────────────────────────────────────────────────────
+
 export interface QueryRequest {
   query: string;
   conversation_id?: string;
@@ -485,31 +741,14 @@ export interface Source {
   metadata: Record<string, unknown>;
 }
 
-export interface QueryResponse {
-  conversation_id: string;
-  response: string;
-  sources: Source[];
-}
-
-export interface ErrorResponse {
-  error: string;
-}
-
-export interface QueryErrorResponse {
-  error: string;
-  conversation_id: string;
-}
-
 export interface Message {
   role: 'user' | 'assistant';
   content: string;
   sources?: Source[];
 }
 
-export interface ConversationHistoryResponse {
-  conversation_id: string;
-  messages: Message[];
-  message_count: number;
+export interface ErrorResponse {
+  error: string;
 }
 
 export class QueryError extends Error {
@@ -523,6 +762,96 @@ export class QueryError extends Error {
   }
 }
 
+// ── Streaming types ───────────────────────────────────────────────────────────
+
+export type StreamEvent =
+  | { type: 'text_delta'; data: { text: string } }
+  | { type: 'tool_start'; data: { tool: string; tool_use_id: string; iteration: number } }
+  | { type: 'tool_done'; data: { tool: string; tool_use_id: string; elapsed_ms: number; iteration: number } }
+  | { type: 'sources'; data: { sources: Source[] } }
+  | { type: 'done'; data: { conversation_id: string; message_saved: boolean } }
+  | { type: 'error'; data: { error: string; error_class: string; conversation_id: string } };
+
+// ── Conversation types ────────────────────────────────────────────────────────
+
+export interface QueryResponse {
+  conversation_id: string;
+  response: string;
+  sources: Source[];
+}
+
+export interface ConversationHistoryResponse {
+  conversation_id: string;
+  messages: Message[];
+  message_count: number;
+}
+
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string | null;  // always present, may be null — render a fallback (e.g. first user message)
+  created_at: string;    // ISO 8601 with Z
+  updated_at: string;    // ISO 8601 with Z
+  message_count: number;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  count: number;
+}
+
+export interface RenameConversationRequest {
+  title: string;  // 1–200 characters
+}
+
+// ── Functions ─────────────────────────────────────────────────────────────────
+
+export async function checkHealth() {
+  const response = await fetch(`${API_BASE_URL}/health`);
+  return response.json();
+}
+
+/**
+ * Stream a query via SSE. Yields StreamEvent objects as they arrive.
+ * Use this for all new frontend integrations — see endpoint §2 for event reference.
+ */
+export async function* streamQuery(
+  request: QueryRequest,
+  token: string,
+): AsyncGenerator<StreamEvent> {
+  const res = await fetch(`${API_BASE_URL}/api/query/stream`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!res.ok) {
+    const errorData = await res.json();
+    throw new QueryError(errorData.error, res.status, errorData.conversation_id);
+  }
+
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const parts = buf.split('\n\n');
+    buf = parts.pop()!;
+    for (const part of parts) {
+      const eventLine = part.match(/^event: (.+)$/m)?.[1];
+      const dataLine = part.match(/^data: (.+)$/m)?.[1];
+      if (eventLine && dataLine) {
+        yield { type: eventLine, data: JSON.parse(dataLine) } as StreamEvent;
+      }
+    }
+  }
+}
+
+/** Legacy blocking query — prefer streamQuery for new work. */
 export async function sendQuery(request: QueryRequest, token: string): Promise<QueryResponse> {
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: 'POST',
@@ -535,19 +864,9 @@ export async function sendQuery(request: QueryRequest, token: string): Promise<Q
 
   if (!response.ok) {
     const errorData = await response.json();
-    // 500/502 errors include conversation_id so the user can retry
-    throw new QueryError(
-      errorData.error,
-      response.status,
-      errorData.conversation_id,
-    );
+    throw new QueryError(errorData.error, response.status, errorData.conversation_id);
   }
 
-  return response.json();
-}
-
-export async function checkHealth() {
-  const response = await fetch(`${API_BASE_URL}/health`);
   return response.json();
 }
 
@@ -557,60 +876,61 @@ export async function getConversation(
 ): Promise<ConversationHistoryResponse> {
   const response = await fetch(
     `${API_BASE_URL}/api/conversation/${conversationId}`,
-    {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-      },
-    }
+    { headers: { 'Authorization': `Bearer ${token}` } },
   );
 
   if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('Unauthorized: invalid or expired token');
-    }
-    if (response.status === 404) {
-      throw new Error('Conversation not found');
-    }
     const errorData: ErrorResponse = await response.json();
-    throw new Error(errorData.error);
+    throw new QueryError(errorData.error, response.status);
   }
 
   return response.json();
 }
 
-export interface ConversationSummary {
-  conversation_id: string;
-  title: string | null;  // always present, may be null — render a fallback
-  created_at: string;    // ISO 8601
-  updated_at: string;    // ISO 8601
-  message_count: number;
-}
-
-export interface ConversationListResponse {
-  conversations: ConversationSummary[];
-  count: number;
-}
-
-export async function getConversations(
-  token: string,
-): Promise<ConversationListResponse> {
+export async function getConversations(token: string): Promise<ConversationListResponse> {
   const response = await fetch(`${API_BASE_URL}/api/conversations`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-    },
+    headers: { 'Authorization': `Bearer ${token}` },
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('Unauthorized: invalid or expired token');
-    }
     const errorData: ErrorResponse = await response.json();
-    throw new Error(errorData.error);
+    throw new QueryError(errorData.error, response.status);
   }
 
   return response.json();
 }
 
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  token: string,
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/conversation/${conversationId}`, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title } satisfies RenameConversationRequest),
+  });
+
+  if (!response.ok) {
+    const errorData: ErrorResponse = await response.json();
+    throw new QueryError(errorData.error, response.status);
+  }
+}
+
+export async function deleteConversation(conversationId: string, token: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/conversation/${conversationId}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${token}` },
+  });
+
+  if (!response.ok) {
+    const errorData: ErrorResponse = await response.json();
+    throw new QueryError(errorData.error, response.status);
+  }
+}
 ```
 
 ---
@@ -663,19 +983,19 @@ FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for 
 # Test 1: Health check (no token required)
 curl http://localhost:8080/health
 
-# Test 2: Simple query (no conversation_id)
-curl -X POST http://localhost:8080/api/query \
+# Test 2: Streaming query (recommended) — -N disables output buffering
+curl -N -X POST http://localhost:8080/api/query/stream \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What is diabetes?"}'
 
-# Test 3: Follow-up query (with conversation_id)
-curl -X POST http://localhost:8080/api/query \
+# Test 3: Follow-up streaming query (with conversation_id)
+curl -N -X POST http://localhost:8080/api/query/stream \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What are the symptoms?", "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"}'
 
-# Test 4: Patient data query
+# Test 4: Legacy blocking query (use streaming above for new work)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
@@ -701,14 +1021,23 @@ curl http://localhost:8080/api/conversations \
 curl http://localhost:8080/api/conversation/invalid_id \
   -H "Authorization: Bearer $TOKEN"
 
-# Test 7c: Delete a conversation (replace UUID with a real conversation_id)
+# Test 7c: Rename a conversation
+curl -X PATCH http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Patient 12345 BP Discussion"}' \
+  -i
+
+# Expected: HTTP/1.1 204 No Content, empty body
+
+# Test 7d: Delete a conversation (replace UUID with a real conversation_id)
 curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
   -H "Authorization: Bearer $TOKEN" \
   -i
 
 # Expected: HTTP/1.1 204 No Content, empty body
 
-# Test 7d: Second delete on same ID (should return 404)
+# Test 7e: Second delete on same ID (should return 404)
 curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
   -H "Authorization: Bearer $TOKEN"
 
@@ -734,7 +1063,7 @@ curl -X OPTIONS http://localhost:8080/api/query \
 
 # Expected response headers:
 # Access-Control-Allow-Origin: http://localhost:3000
-# Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS
+# Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS
 # Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID, X-Trace-ID
 
 # Test 11: Rate limiting (send 21 requests rapidly, 21st should return 429)
@@ -753,14 +1082,19 @@ done
 
 ## Upcoming Work
 
-Planned API additions (response streaming, conversation title generation) are tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md).
+Planned additions tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md):
+
+- **Conversation title auto-generation** — `title` is currently always `null`; clients should render a fallback (e.g. first user message)
+- **Pagination** — `GET /api/conversations` currently returns all conversations; `limit`/`offset` parameters planned
+- **Audit logging** — patient data access logging for HIPAA compliance
+- **Knowledge base upload endpoint** — document ingestion via API
 
 ---
 
 ## Notes
 
 - **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
-- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query` is limited to 20 requests per minute (Bedrock calls are expensive). Conversation management endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`, `DELETE /api/conversation/{id}`) are limited to 100 requests per minute. Each endpoint has its own independent bucket — conversation calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
+- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query/stream` and `POST /api/query` share one bucket of 20 requests per minute (Bedrock calls are expensive). Conversation management endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`, `PATCH /api/conversation/{id}`, `DELETE /api/conversation/{id}`) are limited to 100 requests per minute. Each bucket is independent — conversation calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query

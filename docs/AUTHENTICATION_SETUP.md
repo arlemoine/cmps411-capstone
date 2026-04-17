@@ -79,11 +79,11 @@ terraform output cognito_client_id
 
 ```text
 Username: sysadmin
-Password: <stored in team password manager>
+Password: 
 Group: admins
 
 Username: testuser
-Password: <stored in team password manager>
+Password: 
 Group: users
 ```
 

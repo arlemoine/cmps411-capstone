@@ -33,6 +33,14 @@ def _make_pool(fetchval=None, fetchrow=None, fetch=None, execute=None):
     conn.fetch = AsyncMock(return_value=fetch or [])
     conn.execute = AsyncMock(return_value=execute)
 
+    # conn.transaction() must return an async context manager, not a coroutine.
+    # AsyncMock.__call__ returns a coroutine; use MagicMock with explicit
+    # __aenter__/__aexit__ so "async with conn.transaction()" works.
+    txn_cm = MagicMock()
+    txn_cm.__aenter__ = AsyncMock(return_value=None)
+    txn_cm.__aexit__ = AsyncMock(return_value=False)
+    conn.transaction = MagicMock(return_value=txn_cm)
+
     pool = MagicMock()
     pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
     pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -341,6 +349,7 @@ class TestListConversations:
             "created_at": now,
             "updated_at": now,
             "message_count": 3,
+            "first_user_message": None,
         }
         pool, conn = _make_pool(fetch=[fake_row])
         conn.fetch = AsyncMock(return_value=[fake_row])
@@ -368,6 +377,7 @@ class TestListConversations:
             "created_at": now,
             "updated_at": now,
             "message_count": 0,
+            "first_user_message": None,
         }
         pool, conn = _make_pool(fetch=[fake_row])
         conn.fetch = AsyncMock(return_value=[fake_row])
@@ -389,6 +399,7 @@ class TestListConversations:
             "created_at": now,
             "updated_at": now,
             "message_count": 5,
+            "first_user_message": None,
         }
         pool, conn = _make_pool(fetch=[fake_row])
         conn.fetch = AsyncMock(return_value=[fake_row])
@@ -469,3 +480,70 @@ class TestDeleteConversation:
         assert "$2::uuid" in call_args[0]
         assert call_args[1] == _CONV_UUID
         assert call_args[2] == _USER_UUID
+
+
+class TestUpdateConversationTitle:
+
+    @pytest.mark.asyncio
+    async def test_returns_true_when_row_updated(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.update_conversation_title(_CONV_UUID, _USER_UUID, "New Title")
+
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_returns_false_when_conversation_not_found(self):
+        pool, conn = _make_pool(fetchrow=None)
+        conn.fetchrow = AsyncMock(return_value=None)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.update_conversation_title(_CONV_UUID, _USER_UUID, "New Title")
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_returns_false_for_different_user(self):
+        """Non-enumerating: cross-user update returns False, same as missing."""
+        pool, conn = _make_pool(fetchrow=None)
+        conn.fetchrow = AsyncMock(return_value=None)
+        repo = PostgresConversationRepository(pool)
+
+        result = await repo.update_conversation_title(_CONV_UUID, _OTHER_USER_UUID, "New Title")
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_sql_contains_update_and_returning(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        await repo.update_conversation_title(_CONV_UUID, _USER_UUID, "New Title")
+
+        sql = conn.fetchrow.call_args[0][0].upper()
+        assert "UPDATE" in sql
+        assert "RETURNING" in sql
+
+    @pytest.mark.asyncio
+    async def test_sql_uses_uuid_cast_and_correct_param_order(self):
+        import uuid
+        fake_row = {"id": uuid.UUID(_CONV_UUID)}
+        pool, conn = _make_pool(fetchrow=fake_row)
+        conn.fetchrow = AsyncMock(return_value=fake_row)
+        repo = PostgresConversationRepository(pool)
+
+        await repo.update_conversation_title(_CONV_UUID, _USER_UUID, "My Title")
+
+        call_args = conn.fetchrow.call_args[0]
+        assert "$2::uuid" in call_args[0]
+        assert "$3::uuid" in call_args[0]
+        assert call_args[1] == "My Title"
+        assert call_args[2] == _CONV_UUID
+        assert call_args[3] == _USER_UUID

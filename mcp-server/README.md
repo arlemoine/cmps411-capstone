@@ -22,7 +22,7 @@ For general project setup, including Docker and running services, refer to the [
 The MCP Server requires the `DATABASE_URL` environment variable, typically set in a `.env` file in the `infra/docker/` directory:
 
 ```
-DATABASE_URL=postgresql://dev:devpass@database:5432/healthcare
+DATABASE_URL=postgresql://dev:devpass@database:5432/patient_data
 ```
 *(For production, this is managed via AWS Secrets Manager.)*
 
