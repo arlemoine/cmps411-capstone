@@ -90,7 +90,11 @@ stages:
 
     - script: |
         echo "##[group]Build Chat UI Image"
-        docker build -f chat-ui/Dockerfile.prod -t $(ECR_CHAT_UI):$(Build.BuildId) -t $(ECR_CHAT_UI):latest chat-ui/
+        docker build -f chat-ui/Dockerfile.prod \
+          --build-arg VITE_API_BASE_URL=https://medai.selucapstone.com \
+          -t $(ECR_CHAT_UI):$(Build.BuildId) \
+          -t $(ECR_CHAT_UI):latest \
+          chat-ui/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 

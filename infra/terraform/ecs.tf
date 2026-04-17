@@ -238,13 +238,6 @@ resource "aws_ecs_task_definition" "chat_ui" {
         }
       ]
 
-      environment = [
-        {
-          name  = "VITE_API_BASE_URL"
-          value = "https://medai.selucapstone.com"
-        }
-      ]
-
       logConfiguration = {
         logDriver = "awslogs"
         options = {
