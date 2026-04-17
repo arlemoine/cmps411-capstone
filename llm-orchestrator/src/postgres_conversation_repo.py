@@ -115,7 +115,14 @@ class PostgresConversationRepository:
                     c.title,
                     c.created_at,
                     c.updated_at,
-                    COUNT(m.id)     AS message_count
+                    COUNT(m.id)     AS message_count,
+                    (
+                        SELECT content
+                        FROM messages
+                        WHERE conversation_id = c.id AND role = 'user'
+                        ORDER BY created_at ASC
+                        LIMIT 1
+                    )               AS first_user_message
                 FROM conversations c
                 LEFT JOIN messages m ON m.conversation_id = c.id
                 WHERE c.user_id = $1::uuid
@@ -131,9 +138,29 @@ class PostgresConversationRepository:
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
                 "message_count": int(row["message_count"]),
+                "first_user_message": row["first_user_message"],
             }
             for row in rows
         ]
+
+    async def update_conversation_title(self, conversation_id: str, user_id: str, title: str) -> bool:
+        """Update conversation title.
+
+        Returns True if updated, False if not found or not owned (non-enumerating).
+        """
+        if not title.strip():
+            raise ValueError("Title cannot be empty")
+        if len(title) > 200:
+            raise ValueError("Title exceeds maximum length of 200 characters")
+
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "UPDATE conversations SET title = $1 WHERE id = $2::uuid AND user_id = $3::uuid RETURNING id",
+                title.strip(),
+                conversation_id,
+                user_id,
+            )
+        return row is not None
 
     async def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
         """Delete a conversation owned by user_id.
@@ -167,6 +194,10 @@ class PostgresConversationRepository:
 def _row_to_message(row) -> dict:
     msg = {"role": row["role"], "content": row["content"]}
     if row["sources"] is not None:
-        # asyncpg auto-deserializes JSONB to Python on read — no json.loads() needed
-        msg["sources"] = row["sources"]
+        # asyncpg should auto-deserialize JSONB, but handle string fallback
+        sources = row["sources"]
+        if isinstance(sources, str):
+            msg["sources"] = json.loads(sources)
+        else:
+            msg["sources"] = sources
     return msg

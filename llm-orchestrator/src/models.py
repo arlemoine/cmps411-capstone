@@ -26,6 +26,12 @@ class QueryRequest(BaseModel):
     )
 
 
+class UpdateConversationTitleRequest(BaseModel):
+    """PATCH /api/conversation/{id} request body."""
+
+    title: str = Field(..., min_length=1, max_length=200, description="The new conversation title")
+
+
 # ── Shared Models ─────────────────────────────────────────────────
 
 
@@ -81,6 +87,9 @@ class ConversationSummary(BaseModel):
     title is always present in the response but may be null — nothing
     populates it in the current implementation. Clients should render
     a fallback (e.g., the first user message) when title is null.
+
+    first_user_message contains the content of the first user message
+    in the conversation, if any exists.
     """
 
     conversation_id: str
@@ -88,6 +97,7 @@ class ConversationSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     message_count: int
+    first_user_message: Optional[str] = None
 
     @field_serializer("created_at", "updated_at")
     def serialize_dt(self, dt: datetime) -> str:

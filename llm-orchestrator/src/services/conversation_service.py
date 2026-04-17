@@ -51,6 +51,18 @@ class ConversationService:
         """
         return await self._repo.list_conversations(self._user_id)
 
+    async def update_conversation_title(self, conversation_id: str, title: str) -> None:
+        """Update the title of a conversation owned by the current user.
+
+        Raises:
+            ConversationNotFoundError: if the conversation does not exist or
+                is not owned by the current user (non-enumerating).
+            ValueError: if title fails validation.
+        """
+        updated = await self._repo.update_conversation_title(conversation_id, self._user_id, title)
+        if not updated:
+            raise ConversationNotFoundError(conversation_id)
+
     async def delete_conversation(self, conversation_id: str) -> None:
         """Delete a conversation owned by the current user.
 

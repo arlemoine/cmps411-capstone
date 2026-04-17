@@ -68,7 +68,8 @@
 .chat-history{
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .chat-history-title{
@@ -78,16 +79,22 @@
   letter-spacing: 0.5px;
   color: var(--muted);
   margin-bottom: 8px;
+  flex-shrink: 0; /* Don't shrink the title */
 }
 
 .chat-history-list{
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-y: auto; /* Only the list scrolls */
+  flex: 1;
+  min-height: 0;
 }
 
 .chat-history-item{
+  position: relative;
   padding: 10px 12px;
+  padding-right: 40px; /* Make room for delete button */
   border-radius: 10px;
   font-size: 14px;
   color: var(--text);
@@ -101,6 +108,146 @@
   background: var(--hover);
   border-color: var(--borderShadowStrong);
   transform: translateY(-1px);
+}
+
+/* Selected conversation highlighting */
+.chat-history-item.selected {
+  background: var(--accentSoft);
+  border-left: 3px solid var(--accent);
+}
+
+/* Delete button (hidden by default, shown on hover) */
+.btn-delete-conversation {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 24px;
+  cursor: pointer;
+  padding: 0 8px;
+  opacity: 0;
+  transition: all 0.2s ease;
+  line-height: 1;
+}
+
+.chat-history-item:hover .btn-delete-conversation {
+  opacity: 1;
+}
+
+.btn-delete-conversation:hover {
+  color: var(--error);
+}
+
+/* Loading and empty states */
+.chat-history-loading,
+.chat-history-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Item content and title */
+.chat-history-item-content {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  min-width: 0; /* Allow text truncation */
+}
+
+.chat-history-item-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0; /* Allow text truncation */
+}
+
+.chat-history-item-meta {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+/* Edit button (hidden by default, shown on hover) */
+.btn-edit-conversation {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 4px;
+  opacity: 0;
+  transition: all 0.2s ease;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-left: -2px;
+}
+
+.chat-history-item:hover .btn-edit-conversation {
+  opacity: 1;
+}
+
+.btn-edit-conversation:hover {
+  color: var(--accent);
+}
+
+/* Edit mode */
+.chat-history-item-editing {
+  width: 100%;
+}
+
+.chat-history-item-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--borderStrong);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  margin-bottom: 8px;
+}
+
+.chat-history-item-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accentSoft);
+}
+
+.chat-history-item-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.btn-save-title,
+.btn-cancel-edit {
+  background: transparent;
+  border: 1px solid var(--borderStrong);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 4px 12px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+  line-height: 1;
+}
+
+.btn-save-title:hover {
+  background: var(--accentSoft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-cancel-edit:hover {
+  background: var(--errorBackground);
+  border-color: var(--error);
+  color: var(--error);
 }
 
 .sidebar-user{
