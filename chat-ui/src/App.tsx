@@ -59,8 +59,23 @@ function App() {
   }
 
   useEffect(() => {
-    const saved = localStorage.getItem('demo_auth') === '1'
-    setIsLoggedIn(saved)
+    //If the 
+    const checkSession = async () => {
+    try {
+      await getCurrentUser(); // Throws if no valid session
+      setIsLoggedIn(true);
+    } catch {
+        // Session expired or not logged in — clean up stale flags
+        setMessages([])
+        setConversationId(undefined)
+        setMessage('')
+        setPreview(null)
+        setUsername('')
+        setPassword('')
+        setIsLoggedIn(false)
+      }
+    };
+    checkSession();
   }, [])
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -68,8 +83,9 @@ function App() {
     setLoginError(null)
 
     //prevent empty logins
-    if (!username.trim() /*|| !password.trim() Commented out as the test users have no password*/) {
+    if (!username.trim() || !password.trim()) {
       setLoginError('Please enter both username and password.')
+      console.error('Both a username and password are needed to log in.')
       return
     }
     /* Sign Up
@@ -92,6 +108,7 @@ function App() {
       setIsLoggedIn(true)
     }
     catch(error) {
+      const message = error instanceof Error ? error.message : String(error);
       setLoginError('' + error)
       return // Stop execution on error
     }
