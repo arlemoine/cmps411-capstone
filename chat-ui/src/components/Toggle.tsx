@@ -6,7 +6,17 @@ dataYes/No add clarifying text on the inside of the toggle, which will move when
 dataYes/NoColor determines the text's color. anything the 'color' tag takes should work.
 dataYes/NoBg works like the above, but deals with the toggle's background instead.
 */
-export const Toggle = ({ handleChange, isChecked, id = useId(), dataYes = "", dataNo = "", dataYesColor = "var(--text)", dataNoColor = "var(--text)", dataYesBg = "var(--bg)", dataNoBg = "var(--bg)"}) => {
+export const Toggle = ({ handleChange, isChecked, id = useId(), dataYes = "", dataNo = "", dataYesColor = "var(--text)", dataNoColor = "var(--text)", dataYesBg = "var(--bg)", dataNoBg = "var(--bg)"}: {
+    handleChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+    isChecked: boolean;
+    id?: string;
+    dataYes?: string;
+    dataNo?: string;
+    dataYesColor?: string;
+    dataNoColor?: string;
+    dataYesBg?: string;
+    dataNoBg?: string;
+}) => {
     return (
         <div className="toggle-container">
             <input

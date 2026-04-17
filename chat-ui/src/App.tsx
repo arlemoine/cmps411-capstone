@@ -6,7 +6,7 @@ import logoDark from "./assets/medai-dark-logo.svg"
 import logoLight from "./assets/medai-light-logo.svg"
 import remarkGfm from 'remark-gfm'
 import './services/amplify'
-import { signUp, signIn, signOut, getCurrentUser } from 'aws-amplify/auth'
+import { signIn, signOut, getCurrentUser } from 'aws-amplify/auth'
 import { Toggle } from "./components/Toggle"
 
 interface Message {
@@ -144,7 +144,7 @@ function App() {
     }
     */
     try {
-      const { nextStep } = await signIn({
+      await signIn({
           username,
           password,
           }
@@ -159,8 +159,8 @@ function App() {
       // Fetch conversations after login
       await fetchConversationsHandler()
     }
-    catch(error) {
-      setLoginError('' + error.message)
+    catch(error: unknown) {
+      setLoginError('' + (error as Error).message)
       console.error(error);
       return // Stop execution on error
     }
