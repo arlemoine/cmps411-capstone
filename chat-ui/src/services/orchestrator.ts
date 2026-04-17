@@ -30,6 +30,31 @@ export interface ErrorResponse {
   details?: Array<{ field: string; message: string }>;
 }
 
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string | null;
+  created_at: string;  // ISO 8601 timestamp
+  updated_at: string;
+  message_count: number;
+  first_user_message: string | null;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  count: number;
+}
+
+export interface ConversationMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: Source[];
+}
+
+export interface ConversationHistoryResponse {
+  conversation_id: string;
+  messages: ConversationMessage[];
+  message_count: number;
+}
 // ── Configuration ─────────────────────────────────────────────────
 
 const BASE_URL =
@@ -132,12 +157,211 @@ export async function sendQuery(
   return data;
 } catch (error) {
     clearTimeout(timeoutId);
-    
+
     // Handle timeout specifically
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error('Request timed out. The AI is taking longer than expected to respond. Please try again.');
     }
-    
+
+    throw error;
+  }
+}
+
+/**
+ * Fetch all conversations for the authenticated user
+ * @returns ConversationListResponse with list of conversations sorted newest first
+ * @throws Error if request fails
+ */
+export async function fetchConversations(): Promise<ConversationListResponse> {
+  const token = await getAccessToken();
+
+  try {
+    const response = await fetch(`${BASE_URL}/api/conversations`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`
+      },
+      mode: 'cors',
+      credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+      let errorMessage = 'Failed to fetch conversations';
+
+      try {
+        const errorData: ErrorResponse = await response.json();
+        if (import.meta.env.DEV) {
+          errorMessage = errorData.error || `Request failed with status ${response.status}`;
+        }
+      } catch {
+        if (import.meta.env.DEV) {
+          errorMessage = `Request failed with status ${response.status}`;
+        }
+      }
+
+      throw new Error(errorMessage);
+    }
+
+    const data: ConversationListResponse = await response.json();
+    return data;
+  } catch (error) {
+    throw error;
+  }
+}
+
+/**
+ * Load conversation history by ID
+ * @param conversationId - The UUID of the conversation to load
+ * @returns ConversationHistoryResponse with messages
+ * @throws Error if conversation not found or request fails
+ */
+export async function loadConversationHistory(conversationId: string): Promise<ConversationHistoryResponse> {
+  if (!conversationId || conversationId === 'undefined') {
+    throw new Error('Invalid conversation ID');
+  }
+
+  const token = await getAccessToken();
+
+  const url = `${BASE_URL}/api/conversation/${conversationId}`;
+  console.log('Loading conversation from:', url);
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`
+      },
+      mode: 'cors',
+      credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+      let errorMessage = 'Failed to load conversation';
+
+      if (response.status === 404) {
+        errorMessage = 'Conversation not found';
+      } else {
+        try {
+          const errorData: ErrorResponse = await response.json();
+          if (import.meta.env.DEV) {
+            errorMessage = errorData.error || `Request failed with status ${response.status}`;
+          }
+        } catch {
+          if (import.meta.env.DEV) {
+            errorMessage = `Request failed with status ${response.status}`;
+          }
+        }
+      }
+
+      throw new Error(errorMessage);
+    }
+
+    const data: ConversationHistoryResponse = await response.json();
+    return data;
+  } catch (error) {
+    throw error;
+  }
+}
+
+/**
+ * Delete a conversation by ID
+ * @param conversationId - The UUID of the conversation to delete
+ * @throws Error if conversation not found or request fails
+ */
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const token = await getAccessToken();
+
+  try {
+    const response = await fetch(`${BASE_URL}/api/conversation/${conversationId}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${token}`
+      },
+      mode: 'cors',
+      credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+      let errorMessage = 'Failed to delete conversation';
+
+      if (response.status === 404) {
+        errorMessage = 'Conversation not found';
+      } else {
+        try {
+          const errorData: ErrorResponse = await response.json();
+          if (import.meta.env.DEV) {
+            errorMessage = errorData.error || `Request failed with status ${response.status}`;
+          }
+        } catch {
+          if (import.meta.env.DEV) {
+            errorMessage = `Request failed with status ${response.status}`;
+          }
+        }
+      }
+
+      throw new Error(errorMessage);
+    }
+
+    // 204 No Content response - successful deletion
+    return;
+  } catch (error) {
+    throw error;
+  }
+}
+
+/**
+ * Update a conversation title
+ * @param conversationId - The UUID of the conversation to update
+ * @param title - The new title for the conversation
+ * @throws Error if conversation not found or request fails
+ */
+export async function updateConversationTitle(conversationId: string, title: string): Promise<void> {
+  if (!conversationId || conversationId === 'undefined') {
+    throw new Error('Invalid conversation ID');
+  }
+
+  if (!title.trim()) {
+    throw new Error('Title cannot be empty');
+  }
+
+  const token = await getAccessToken();
+
+  try {
+    const response = await fetch(`${BASE_URL}/api/conversation/${conversationId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ title: title.trim() }),
+      mode: 'cors',
+      credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+      let errorMessage = 'Failed to update conversation title';
+
+      if (response.status === 404) {
+        errorMessage = 'Conversation not found';
+      } else {
+        try {
+          const errorData: ErrorResponse = await response.json();
+          if (import.meta.env.DEV) {
+            errorMessage = errorData.error || `Request failed with status ${response.status}`;
+          }
+        } catch {
+          if (import.meta.env.DEV) {
+            errorMessage = `Request failed with status ${response.status}`;
+          }
+        }
+      }
+
+      throw new Error(errorMessage);
+    }
+
+    // 204 No Content response - successful update
+    return;
+  } catch (error) {
     throw error;
   }
 }

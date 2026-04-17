@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import './App.css'
-import { sendQuery, Source } from './services/orchestrator'
+import { sendQuery, Source, fetchConversations, loadConversationHistory, deleteConversation, updateConversationTitle, ConversationSummary } from './services/orchestrator'
 import Markdown from 'react-markdown'
 import logoDark from "./assets/medai-dark-logo.svg"
 import logoLight from "./assets/medai-light-logo.svg"
@@ -28,6 +28,13 @@ function App() {
   const [isStreaming, setIsStreaming] = useState(false)
   const [isDark, setIsDark] = useState(window.matchMedia("(prefers-color-scheme: dark)").matches); //If the user has dark mode as their preferred color mode, default to that on launch.
   const logo = isDark ? logoDark : logoLight; //Have the logo follow the same style rules as above
+
+  // Chat history state
+  const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  const [isLoadingConversations, setIsLoadingConversations] = useState(false)
+  const [selectedConversationId, setSelectedConversationId] = useState<string | undefined>()
+  const [editingConversationId, setEditingConversationId] = useState<string | undefined>()
+  const [editingTitle, setEditingTitle] = useState('')
 
   const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
 
@@ -59,11 +66,25 @@ function App() {
   }
 
   useEffect(() => {
-    //If the 
+    //If the
     const checkSession = async () => {
     try {
       await getCurrentUser(); // Throws if no valid session
       setIsLoggedIn(true);
+
+      // Fetch conversations after confirming session
+      await fetchConversationsHandler()
+
+      // Try to restore conversation from localStorage
+      const savedConvId = localStorage.getItem('currentConversationId')
+      if (savedConvId) {
+        try {
+          await loadConversation(savedConvId)
+        } catch (error) {
+          // 404 or other error - clear invalid ID
+          localStorage.removeItem('currentConversationId')
+        }
+      }
     } catch {
         // Session expired or not logged in — clean up stale flags
         setMessages([])
@@ -73,10 +94,19 @@ function App() {
         setUsername('')
         setPassword('')
         setIsLoggedIn(false)
+        setConversations([])
+        setSelectedConversationId(undefined)
       }
     };
     checkSession();
   }, [])
+
+  // Persist current conversation ID to localStorage
+  useEffect(() => {
+    if (conversationId) {
+      localStorage.setItem('currentConversationId', conversationId)
+    }
+  }, [conversationId])
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -125,6 +155,9 @@ function App() {
       localStorage.setItem('demo_auth', '1')
       localStorage.setItem('username', username.trim())
       setIsLoggedIn(true)
+
+      // Fetch conversations after login
+      await fetchConversationsHandler()
     }
     catch(error) {
       setLoginError('' + error.message)
@@ -136,6 +169,7 @@ function App() {
   const handleLogout = async () => {
     localStorage.removeItem('demo_auth')
     localStorage.removeItem('username')
+    localStorage.removeItem('currentConversationId')
     // Log out the user on Cognito's side
     try {
       await signOut()
@@ -151,6 +185,8 @@ function App() {
     setUsername('')
     setPassword('')
     setIsLoggedIn(false)
+    setConversations([])
+    setSelectedConversationId(undefined)
   }
 
   const handleSend = async () => {
@@ -160,13 +196,13 @@ function App() {
       setMessage('')
       setIsLoading(true)
 
-
       try {
         const response = await sendQuery(userMessage, conversationId)
 
         // Update conversation ID if this is the first message
         if (!conversationId) {
           setConversationId(response.conversation_id)
+          setSelectedConversationId(response.conversation_id)
         }
 
         // Add AI response with sources
@@ -178,6 +214,9 @@ function App() {
 
         await streamIntoLastAiMessage(response.response)
 
+        // Refresh conversations list to update ordering by last message
+        await fetchConversationsHandler()
+
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : 'Failed to get response'
 
@@ -186,7 +225,7 @@ function App() {
           sender: 'ai'
         }])
         console.error(err)
-      } 
+      }
       finally {
         setIsLoading(false)
       }
@@ -206,6 +245,136 @@ function App() {
     }
     file.readAsDataURL(target.files[0])
 }
+
+  // Chat history handlers
+  const fetchConversationsHandler = async () => {
+    setIsLoadingConversations(true)
+    try {
+      const response = await fetchConversations()
+      console.log('Fetched conversations:', response.conversations)
+      setConversations(response.conversations)
+    } catch (error) {
+      console.error('Failed to fetch conversations:', error)
+    } finally {
+      setIsLoadingConversations(false)
+    }
+  }
+
+  const generateConversationTitle = (conversation: ConversationSummary): string => {
+    // Priority 1: Backend title (if populated)
+    if (conversation.title) return conversation.title
+
+    // Priority 2: First user message from backend (truncated at 40 chars)
+    if (conversation.first_user_message) {
+      return conversation.first_user_message.length > 40
+        ? conversation.first_user_message.substring(0, 40) + '...'
+        : conversation.first_user_message
+    }
+
+    // Priority 3: Date-based fallback
+    return `Chat from ${new Date(conversation.created_at).toLocaleDateString()}`
+  }
+
+  const loadConversation = async (conversationId: string) => {
+    console.log('Loading conversation:', conversationId)
+
+    // Don't reload if already viewing this conversation
+    if (conversationId === selectedConversationId) {
+      console.log('Already viewing this conversation')
+      return
+    }
+
+    try {
+      const response = await loadConversationHistory(conversationId)
+      console.log('Loaded conversation successfully:', response)
+
+      // Transform backend messages to frontend Message format
+      const transformedMessages: Message[] = response.messages.map(msg => ({
+        text: msg.content,
+        sender: msg.role === 'user' ? 'user' : 'ai',
+        sources: msg.sources
+      }))
+
+      setMessages(transformedMessages)
+      setConversationId(conversationId)
+      setSelectedConversationId(conversationId)
+      setMessage('')
+      setPreview(null)
+    } catch (error) {
+      console.error('Failed to load conversation:', conversationId, error)
+      // If 404 or other error, clear invalid state
+      if (error instanceof Error && error.message.includes('not found')) {
+        localStorage.removeItem('currentConversationId')
+        setConversationId(undefined)
+        setSelectedConversationId(undefined)
+      }
+    }
+  }
+
+  const handleNewChat = () => {
+    setMessages([])
+    setConversationId(undefined)
+    setSelectedConversationId(undefined)
+    setMessage('')
+    setPreview(null)
+    localStorage.removeItem('currentConversationId')
+    fetchConversationsHandler()
+  }
+
+  const handleDeleteConversation = async (conversationId: string, event: React.MouseEvent) => {
+    event.stopPropagation()
+
+    try {
+      await deleteConversation(conversationId)
+
+      // Remove from local state
+      setConversations(prev => prev.filter(conv => conv.conversation_id !== conversationId))
+
+      // If deleting current conversation, trigger new chat
+      if (conversationId === selectedConversationId) {
+        handleNewChat()
+      }
+    } catch (error) {
+      console.error('Failed to delete conversation:', error)
+    }
+  }
+
+  const handleStartEditTitle = (conversationId: string, currentTitle: string, event: React.MouseEvent) => {
+    event.stopPropagation()
+    setEditingConversationId(conversationId)
+    setEditingTitle(currentTitle)
+  }
+
+  const handleSaveTitle = async (conversationId: string, event?: React.MouseEvent) => {
+    if (event) event.stopPropagation()
+
+    if (!editingTitle.trim()) {
+      setEditingConversationId(undefined)
+      return
+    }
+
+    try {
+      await updateConversationTitle(conversationId, editingTitle)
+
+      // Update local state
+      setConversations(prev => prev.map(conv =>
+        conv.conversation_id === conversationId
+          ? { ...conv, title: editingTitle }
+          : conv
+      ))
+
+      setEditingConversationId(undefined)
+      setEditingTitle('')
+    } catch (error) {
+      console.error('Failed to update conversation title:', error)
+    }
+  }
+
+  const handleCancelEdit = (event: React.MouseEvent) => {
+    event.stopPropagation()
+    setEditingConversationId(undefined)
+    setEditingTitle('')
+  }
 
 
 if (!isLoggedIn) {
@@ -261,7 +430,11 @@ if (!isLoggedIn) {
         </div>
 
         <div className="sidebar-section">
-          <button className="btn btn-primary btn-new-chat">
+          <button
+            className="btn btn-primary btn-new-chat"
+            onClick={handleNewChat}
+            disabled={isLoading || isStreaming}
+          >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
               <path d="M8 2v12M2 8h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
             </svg>
@@ -272,9 +445,83 @@ if (!isLoggedIn) {
         <div className="sidebar-section chat-history">
           <div className="chat-history-title">Recent Chats</div>
           <div className="chat-history-list">
-            <div className="chat-history-item">Example conversation</div>
-            <div className="chat-history-item">Patient Summary</div>
-            <div className="chat-history-item">Clinical Question</div>
+            {isLoadingConversations ? (
+              <div className="chat-history-loading">Loading...</div>
+            ) : conversations.length === 0 ? (
+              <div className="chat-history-empty">No conversations yet</div>
+            ) : (
+              conversations.map(conv => {
+                const isSelected = conv.conversation_id === selectedConversationId
+                const title = generateConversationTitle(conv)
+                const isEditing = editingConversationId === conv.conversation_id
+
+                return (
+                  <div
+                    key={conv.conversation_id}
+                    className={`chat-history-item ${isSelected ? 'selected' : ''}`}
+                    onClick={() => !isEditing && loadConversation(conv.conversation_id)}
+                  >
+                    {isEditing ? (
+                      <div className="chat-history-item-editing" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="text"
+                          className="chat-history-item-input"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleSaveTitle(conv.conversation_id)
+                            } else if (e.key === 'Escape') {
+                              handleCancelEdit(e as any)
+                            }
+                          }}
+                          autoFocus
+                        />
+                        <div className="chat-history-item-actions">
+                          <button
+                            className="btn-save-title"
+                            onClick={() => handleSaveTitle(conv.conversation_id)}
+                            aria-label="Save title"
+                          >
+                            ✓
+                          </button>
+                          <button
+                            className="btn-cancel-edit"
+                            onClick={handleCancelEdit}
+                            aria-label="Cancel edit"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="chat-history-item-content">
+                          <div className="chat-history-item-title">{title}</div>
+                          <button
+                            className="btn-edit-conversation"
+                            onClick={(e) => handleStartEditTitle(conv.conversation_id, title, e)}
+                            aria-label="Edit title"
+                          >
+                            ✎
+                          </button>
+                        </div>
+                        <div className="chat-history-item-meta">
+                          {conv.message_count} messages
+                        </div>
+                        <button
+                          className="btn-delete-conversation"
+                          onClick={(e) => handleDeleteConversation(conv.conversation_id, e)}
+                          aria-label="Delete conversation"
+                        >
+                          ×
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
+              })
+            )}
           </div>
         </div>
 

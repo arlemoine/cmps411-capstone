@@ -34,6 +34,7 @@ from models import (
     QueryErrorResponse,
     QueryRequest,
     QueryResponse,
+    UpdateConversationTitleRequest,
 )
 from observability import (
     ObsLogTarget,
@@ -348,7 +349,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
     max_age=600,
 )
@@ -734,6 +735,36 @@ async def list_conversations(
         conversations=summaries,
         count=len(summaries),
     )
+
+
+@app.patch(
+    "/api/conversation/{conversation_id}",
+    status_code=204,
+    tags=["Conversations"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid conversation_id format or title"},
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        404: {"model": ErrorResponse, "description": "Conversation not found"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+    },
+)
+@limiter.limit("100/minute")
+async def update_conversation(
+    request: Request,
+    conversation_id: str,
+    body: UpdateConversationTitleRequest,
+    service: ConversationService = Depends(get_conversation_service),
+) -> Response:
+    """Update conversation title. Returns 404 for missing or cross-user conversations."""
+    if not _CONV_ID_RE.match(conversation_id):
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected UUID.")
+    try:
+        await service.update_conversation_title(conversation_id, body.title)
+    except ConversationNotFoundError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return Response(status_code=204)
 
 
 @app.delete(
