@@ -304,6 +304,12 @@ resource "aws_ecs_service" "orchestrator" {
     assign_public_ip = true
   }
 
+  load_balancer {
+    target_group_arn = aws_lb_target_group.orchestrator.arn
+    container_name   = "orchestrator"
+    container_port   = 8080
+  }
+
   service_registries {
     registry_arn = aws_service_discovery_service.orchestrator.arn
   }
@@ -312,6 +318,8 @@ resource "aws_ecs_service" "orchestrator" {
     Name        = "${var.project_name}-${var.environment}-orchestrator-service"
     Environment = var.environment
   }
+
+  depends_on = [aws_lb_listener.https]
 }
 
 # ECS Service - Chat UI
@@ -339,5 +347,5 @@ resource "aws_ecs_service" "chat_ui" {
     Environment = var.environment
   }
 
-  depends_on = [aws_lb_listener.http]
+  depends_on = [aws_lb_listener.https]
 }
