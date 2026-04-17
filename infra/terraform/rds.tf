@@ -88,12 +88,18 @@ resource "null_resource" "db_init" {
 
   provisioner "local-exec" {
     command = <<EOF
-      aws ecs run-task \
-        --cluster ${aws_ecs_cluster.main.name} \
-        --task-definition ${aws_ecs_task_definition.db_init.arn} \
-        --launch-type FARGATE \
-        --network-configuration "awsvpcConfiguration={subnets=[${join(",", formatlist("\\\"%s\\\"", data.aws_subnets.group_vpc.ids))}],securityGroups=[\\\"${aws_security_group.ecs.id}\\\"],assignPublicIp=ENABLED}" \
-        --region ${var.aws_region}
+      echo '${jsonencode({
+        cluster = aws_ecs_cluster.main.name
+        taskDefinition = aws_ecs_task_definition.db_init.arn
+        launchType = "FARGATE"
+        networkConfiguration = {
+          awsvpcConfiguration = {
+            subnets = data.aws_subnets.group_vpc.ids
+            securityGroups = [aws_security_group.ecs.id]
+            assignPublicIp = "ENABLED"
+          }
+        }
+      })}' | aws ecs run-task --cli-input-json file:///dev/stdin --region ${var.aws_region}
     EOF
   }
 }
