@@ -15,3 +15,59 @@ body {
 #root {
   height: 100vh;
 }
+
+[data-theme="dark"] {
+  --bg: #19191a;
+  --panel: #000000;
+  --text: #b3b3b3;
+  --muted: rgba(171, 190, 226, 0.7);
+  --border: rgba(171, 190, 226, 0.12);
+  --borderStrong: #737475;
+  --borderShadow:rgba(255, 255, 255, 0.04);
+  --borderShadowStrong: rgba(255,255,255,0.06);
+  --hover: #3c3c3c;
+  --shadow: 0 12px 30px rgba(171, 190, 226, 0.12);
+  --toggle: #dedede;
+
+  --accent: #00B5D8;
+  --accentSoft: rgba(0, 181, 216, 0.14);
+  --accentSoftBorder: rgba(0,181,216,0.25);
+  --accentShadow: rgba(0,181,216,0.25);
+  --accentHover: #00a3c4;
+  --accentShadowHover: rgba(0,181,216,0.35);
+  --error: rgba(239, 68, 68, 0.35);
+  --errorBackground: rgba(239, 68, 68, 0.06);
+  --toggle-lightdark: rgb(255, 221, 0);
+
+  -webkit-transition: background-color 100ms linear;
+  -ms-transition: background-color 100ms linear;
+  transition: background-color 100ms linear;
+}
+
+[data-theme="light"] {
+  --bg: #F5F7FA;
+  --panel: #FFFFFF;
+  --text: #1A202C;
+  --muted: rgba(26, 32, 44, 0.70);
+  --border: rgba(26, 32, 44, 0.12);
+  --borderStrong: #e5e7eb;
+  --borderShadow:rgba(0, 0, 0, 0.04);
+  --borderShadowStrong: rgba(0, 0, 0, 0.06);
+  --hover: #dedede;
+  --shadow: 0 12px 30px rgba(26, 32, 44, 0.12);
+  --toggle: #dedede;
+
+  --accent: #00B5D8;
+  --accentSoft: rgba(0, 181, 216, 0.14);
+  --accentSoftBorder: rgba(0,181,216,0.25);
+  --accentShadow: rgba(0,181,216,0.25);
+  --accentHover: #00a3c4;
+  --accentShadowHover: rgba(0,181,216,0.35);
+  --error: rgba(239, 68, 68, 0.35);
+  --toggle-lightdark: rgb(255, 166, 0);
+
+  --errorBackground: rgba(239, 68, 68, 0.06);  
+  -webkit-transition: background-color 100ms linear;
+  -ms-transition: background-color 100ms linear;
+  transition: background-color 100ms linear;
+}

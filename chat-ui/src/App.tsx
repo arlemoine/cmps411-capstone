@@ -7,33 +7,12 @@ import logoLight from "./assets/medai-light-logo.svg"
 import remarkGfm from 'remark-gfm'
 import './services/amplify'
 import { signUp, signIn, signOut, getCurrentUser } from 'aws-amplify/auth'
+import { Toggle } from "./components/Toggle"
 
 interface Message {
   text: string;
   sender: 'user' | 'ai';
   sources?: Source[];
-}
-
-//Used for changing img url for the logo depending on the user's system color mode
-function getSystemTheme() {
-  const getTheme = () =>
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-
-  const [theme, setTheme] = useState(getTheme);
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const listener = () => setTheme(media.matches ? "dark" : "light");
-
-    media.addEventListener("change", listener);
-
-    return () => media.removeEventListener("change", listener);
-  }, []);
-
-  return theme;
 }
 
 function App() {
@@ -47,8 +26,8 @@ function App() {
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
-  const theme = getSystemTheme();
-  const logo = theme === "dark" ? logoDark : logoLight;
+  const [isDark, setIsDark] = useState(window.matchMedia("(prefers-color-scheme: dark)").matches); //If the user has dark mode as their preferred color mode, default to that on launch.
+  const logo = isDark ? logoDark : logoLight; //Have the logo follow the same style rules as above
 
   const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
 
@@ -80,8 +59,23 @@ function App() {
   }
 
   useEffect(() => {
-    const saved = localStorage.getItem('demo_auth') === '1'
-    setIsLoggedIn(saved)
+    //If the 
+    const checkSession = async () => {
+    try {
+      await getCurrentUser(); // Throws if no valid session
+      setIsLoggedIn(true);
+    } catch {
+        // Session expired or not logged in — clean up stale flags
+        setMessages([])
+        setConversationId(undefined)
+        setMessage('')
+        setPreview(null)
+        setUsername('')
+        setPassword('')
+        setIsLoggedIn(false)
+      }
+    };
+    checkSession();
   }, [])
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -89,8 +83,9 @@ function App() {
     setLoginError(null)
 
     //prevent empty logins
-    if (!username.trim() /*|| !password.trim() Commented out as the test users have no password*/) {
+    if (!username.trim() || !password.trim()) {
       setLoginError('Please enter both username and password.')
+      console.error('Both a username and password are needed to log in.')
       return
     }
     /* Sign Up
@@ -113,6 +108,7 @@ function App() {
       setIsLoggedIn(true)
     }
     catch(error) {
+      const message = error instanceof Error ? error.message : String(error);
       setLoginError('' + error)
       return // Stop execution on error
     }
@@ -214,7 +210,7 @@ function App() {
 
 if (!isLoggedIn) {
   return (
-    <div className="auth-page">
+    <div data-theme={isDark ? "dark" : "light"} className="auth-page">
       <div className="auth-card card">
         <img src={logo} alt="MedAI" style={{ maxWidth: 200, margin: '0 auto 32px', display: 'block' }} />
         <h2 className="auth-title">Healthcare Chat</h2>
@@ -256,7 +252,7 @@ if (!isLoggedIn) {
   const displayName = localStorage.getItem('username') || 'User'
 
   return (
-    <div className="app">
+    <div data-theme={isDark ? "dark" : "light"} className="app">
       {/* Left Sidebar */}
       <aside className="sidebar card">
         <div className="sidebar-section">
@@ -283,6 +279,7 @@ if (!isLoggedIn) {
         </div>
 
         <div className="sidebar-section sidebar-user card">
+          <Toggle isChecked={isDark} handleChange={() => setIsDark(!isDark)} id="check" dataYes="⏾" dataNo="☀" dataYesColor='var(--toggle-lightdark)' dataNoColor='var(--toggle-lightdark)' dataNoBg='var(--accent)'/>
           <div className="user-info">
             <span className="muted">Logged in as</span>
             <span className="pill">{displayName}</span>
