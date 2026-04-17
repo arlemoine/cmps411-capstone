@@ -81,7 +81,7 @@ resource "aws_lb_target_group" "chat_ui" {
 
 # Target Group for Orchestrator
 resource "aws_lb_target_group" "orchestrator" {
-  name        = "${var.project_name}-${var.environment}-orchestrator-tg"
+  name        = "${var.project_name}-${var.environment}-orch-tg"
   port        = 8080
   protocol    = "HTTP"
   vpc_id      = data.aws_vpc.group_vpc.id
