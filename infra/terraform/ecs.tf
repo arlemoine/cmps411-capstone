@@ -241,7 +241,7 @@ resource "aws_ecs_task_definition" "chat_ui" {
       environment = [
         {
           name  = "VITE_API_BASE_URL"
-          value = "http://orchestrator.${var.project_name}-${var.environment}.local:8080"
+          value = "https://medai.selucapstone.com"
         }
       ]
 
