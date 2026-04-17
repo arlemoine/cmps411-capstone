@@ -42,6 +42,15 @@ const BASE_URL =
     throw new Error("VITE_API_BASE_URL is required in production");
   })();
 
+// ── Cognito Authentification ─────────────────────────────────────
+import { fetchAuthSession } from 'aws-amplify/auth';
+
+export async function getAccessToken(): Promise<string> {
+  const session = await fetchAuthSession();
+  const token = session.tokens?.accessToken?.toString();
+  if (!token) throw new Error('No access token available');
+  return token;
+}
 // ── API Functions ─────────────────────────────────────────────────
 
 /**
@@ -75,11 +84,14 @@ export async function sendQuery(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+  const token = await getAccessToken();
+
   try {
   const response = await fetch(`${BASE_URL}/api/query`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
     },
     body: JSON.stringify(requestBody),
     mode: 'cors',

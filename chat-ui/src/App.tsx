@@ -5,6 +5,8 @@ import Markdown from 'react-markdown'
 import logoDark from "./assets/medai-dark-logo.svg"
 import logoLight from "./assets/medai-light-logo.svg"
 import remarkGfm from 'remark-gfm'
+import './services/amplify'
+import { signUp, signIn, signOut, getCurrentUser } from 'aws-amplify/auth'
 import { Toggle } from "./components/Toggle"
 
 interface Message {
@@ -61,27 +63,70 @@ function App() {
     setIsLoggedIn(saved)
   }, [])
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoginError(null)
 
-    // Accept anything but prevents empty logins
-    if (!username.trim() || !password.trim()) {
+    //prevent empty logins
+    if (!username.trim() /*|| !password.trim() Commented out as the test users have no password*/) {
       setLoginError('Please enter both username and password.')
       return
     }
+    /* Sign Up
+    try {
+      const { isSignUpComplete, userId, nextStep } = await signUp({
+          username,
+          password,
+          options: {
+            userAttributes: {
+              // Add any attributes you need here, e.g., email: username
+            },
+            autoSignIn: false //Set currently for testing, we can set this back later
+          }
+      })
+      console.log('Sign up result:', { isSignUpComplete, userId, nextStep })
 
-    // Simulate login success
-    localStorage.setItem('demo_auth', '1')
-    localStorage.setItem('demo_username', username.trim())
-    setIsLoggedIn(true)
+      // Only set logged in if sign-up succeeded
+      localStorage.setItem('demo_auth', '1')
+      localStorage.setItem('demo_username', username.trim())
+      setIsLoggedIn(true)
+    }
+    catch(error) {
+      setLoginError('' + error)
+      return // Stop execution on error
+    }
+    */
+    try {
+      const { nextStep } = await signIn({
+          username,
+          password,
+          }
+      )
+      console.log('Log in success')
+
+      // Only set logged in if sign-up succeeded
+      localStorage.setItem('demo_auth', '1')
+      localStorage.setItem('username', username.trim())
+      setIsLoggedIn(true)
+    }
+    catch(error) {
+      setLoginError('' + error.message)
+      console.error(error);
+      return // Stop execution on error
+    }
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     localStorage.removeItem('demo_auth')
-    localStorage.removeItem('demo_username')
+    localStorage.removeItem('username')
+    // Log out the user on Cognito's side
+    try {
+      await signOut()
+    } catch (error) {
+      console.error('Error signing out:', error)
+    }
 
-    // Clear chat state on logout
+    // Clear chat state, then boot the user to the sign in page
     setMessages([])
     setConversationId(undefined)
     setMessage('')
@@ -123,7 +168,9 @@ function App() {
           text: `Error: ${errorMessage}`,
           sender: 'ai'
         }])
-      } finally {
+        console.error(err)
+      } 
+      finally {
         setIsLoading(false)
       }
     }
@@ -187,7 +234,7 @@ if (!isLoggedIn) {
     </div>
   )
 }
-  const displayName = localStorage.getItem('demo_username') || 'User'
+  const displayName = localStorage.getItem('username') || 'User'
 
   return (
     <div data-theme={isDark ? "dark" : "light"} className="app-wrapper">

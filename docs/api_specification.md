@@ -7,7 +7,7 @@ The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abs
 **Scope:**
 
 - Non-streaming request/response
-- In-memory conversation management (lost on restart)
+- Persistent conversation storage (PostgreSQL `user_data` database)
 - Simple health check
 - Query endpoint with citations
 - Auto-generated conversation IDs
@@ -26,27 +26,29 @@ The LLM Orchestrator exposes a simple REST API that the Chat UI consumes. It abs
 
 ## Authentication
 
-All API endpoints require authentication via API key, except for the health check endpoint.
+All API endpoints require a valid Cognito JWT, except for the health check endpoint.
 
 **How to authenticate:**
 
-- Include the API key in the `X-API-Key` header with every request to protected endpoints
-- The API key is configured via the `API_KEY` environment variable on the server
-- Health check (`/health`) does not require authentication (available for monitoring tools)
+- Obtain a Cognito access token by authenticating with AWS Cognito
+- Include the token as a Bearer header on every request to protected endpoints: `Authorization: Bearer <token>`
+- Health check (`/health`) does not require authentication
 
 **Protected endpoints:**
 
-- `POST /api/query` - Requires API key
-- `GET /api/conversation/{conversation_id}` - Requires API key
+- `POST /api/query` - Requires Bearer JWT
+- `GET /api/conversation/{conversation_id}` - Requires Bearer JWT
+- `GET /api/conversations` - Requires Bearer JWT
+- `DELETE /api/conversation/{conversation_id}` - Requires Bearer JWT
 
 **Error responses:**
 
-- `401 Unauthorized` - Missing or invalid API key
+- `401 Unauthorized` - Missing, invalid, or expired token
 
-**Development mode:**
-Set `DEV_MODE=true` to explicitly bypass authentication in local development. The server will log a prominent warning on startup when this flag is set.
+**Identity resolution:**
+The orchestrator verifies the JWT signature against Cognito's JWKS endpoint, extracts the `sub` claim, and resolves the internal user ID via the `user_identities` table in the `user_data` database. User identity is never accepted from request body or query parameters.
 
-If `API_KEY` is not set and `DEV_MODE` is not `true`, the server will **refuse to start**. This is intentional — the previous behavior of silently disabling auth when `API_KEY` was unset could lead to accidentally deploying an unprotected service.
+**Note:** The previous API key (`X-API-Key` / `API_KEY` env var) and `DEV_MODE` bypass have been removed. Local development requires a real token from the dev Cognito pool. See `docs/AUTHENTICATION_SETUP.md` for test user credentials and token acquisition.
 
 ---
 
@@ -56,14 +58,14 @@ The API is configured to accept requests from the frontend application, which ru
 
 **Why CORS is needed:**
 
-The frontend (React) and backend (FastAPI) run on different ports, which browsers treat as different origins. Without CORS configuration, browsers block these cross-origin requests for security reasons. Additionally, the custom `X-API-Key` header requires CORS preflight approval.
+The frontend (React) and backend (FastAPI) run on different ports, which browsers treat as different origins. Without CORS configuration, browsers block these cross-origin requests for security reasons.
 
 **CORS Settings:**
 
 - **Allowed Origins**: Frontend URLs (e.g., `http://localhost:3000`, `http://localhost:5173`)
 - **Allowed Methods**: `GET`, `POST`, `DELETE`, `OPTIONS`
-- **Allowed Headers**: `Content-Type`, `X-API-Key`
-- **Allow Credentials**: `false` (not needed with API key auth)
+- **Allowed Headers**: `Content-Type`, `Authorization`, `X-Request-ID`, `X-Trace-ID`
+- **Allow Credentials**: `false`
 - **Max Age**: 600 seconds (cache preflight requests for 10 minutes)
 
 **Development vs Production:**
@@ -119,7 +121,7 @@ POST /api/query
 **Request Headers:**
 
 ```text
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
@@ -128,7 +130,7 @@ Content-Type: application/json
 ```json
 {
   "query": "What is patient 12345's current blood pressure?",
-  "conversation_id": "conv_abc123xyz"  // Optional - auto-generated if omitted
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"  // Optional - auto-generated if omitted
 }
 ```
 
@@ -141,7 +143,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "According to current clinical guidelines, a blood pressure reading below 120/80 mmHg is considered normal for adults [1].",
   "sources": [
     {
@@ -159,7 +161,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg, recorded on January 15, 2024 [1].",
   "sources": [
     {
@@ -180,7 +182,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "Patient 12345's most recent blood pressure reading was 120/80 mmHg [1]. According to current clinical guidelines, this is within the normal range for adults [2].",
   "sources": [
     {
@@ -208,7 +210,7 @@ Content-Type: application/json
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "response": "I couldn't find specific information about that. Could you please rephrase your question or provide more details?",
   "sources": []
 }
@@ -229,7 +231,7 @@ Upstream failures (500, 502) include `conversation_id` so the client can retry o
 ```json
 {
   "error": "Upstream AI service error",
-  "conversation_id": "conv_abc123xyz"
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 }
 ```
 
@@ -239,7 +241,7 @@ This is important for mid-conversation errors — the client should preserve the
 
 - `200 OK` - Query processed successfully
 - `400 Bad Request` - Invalid request (empty query, invalid format). Response: `{"error": "..."}`
-- `401 Unauthorized` - Missing or invalid API key. Response: `{"error": "..."}`
+- `401 Unauthorized` - Missing, invalid, or expired token. Response: `{"error": "..."}`
 - `429 Too Many Requests` - Rate limit exceeded
 - `500 Internal Server Error` - Server error. Response: `{"error": "...", "conversation_id": "..."}`
 - `502 Bad Gateway` - Upstream service (Bedrock/MCP) error. Response: `{"error": "...", "conversation_id": "..."}`
@@ -260,7 +262,7 @@ GET /api/conversation/{conversation_id}
 **Request Headers:**
 
 ```http
-X-API-Key: your-api-key-here
+Authorization: Bearer <token>
 ```
 
 **Path Parameters:**
@@ -271,7 +273,7 @@ X-API-Key: your-api-key-here
 
 ```json
 {
-  "conversation_id": "conv_abc123xyz",
+  "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "messages": [
     {
       "role": "user",
@@ -322,9 +324,118 @@ X-API-Key: your-api-key-here
 
 - `200 OK` - Conversation found
 - `400 Bad Request` - Invalid conversation_id format
-- `401 Unauthorized` - Missing or invalid API key
+- `401 Unauthorized` - Missing, invalid, or expired token
 - `404 Not Found` - Conversation doesn't exist or expired
 - `429 Too Many Requests` - Rate limit exceeded
+
+---
+
+### 4. List Conversations
+
+**Purpose:** List all conversations owned by the authenticated user
+
+**Authentication:** Required
+
+```http
+GET /api/conversations
+```
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+```
+
+**Response (Success):**
+
+```json
+{
+  "conversations": [
+    {
+      "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "title": null,
+      "created_at": "2026-03-15T10:00:00Z",
+      "updated_at": "2026-03-15T10:05:00Z",
+      "message_count": 4
+    },
+    {
+      "conversation_id": "1a2b3c4d-5e6f-7890-abcd-ef1234567890",
+      "title": null,
+      "created_at": "2026-03-14T09:00:00Z",
+      "updated_at": "2026-03-14T09:00:00Z",
+      "message_count": 2
+    }
+  ],
+  "count": 2
+}
+```
+
+**Notes:**
+
+- Sorted by `updated_at` descending (most recently active first)
+- Returns an empty list (`"conversations": [], "count": 0`) if the user has no conversations — never 404
+- `title` is always present in the response but currently always `null` — clients should render a fallback (e.g., first user message content)
+- `updated_at` advances only when a message is written, not on reads
+- No pagination — all conversations are returned in a single response. This is intentional for the current scope; future versions may add `limit`/`offset` query parameters
+- Not intended for frequent polling; call on mount and after conversation creation
+
+**Status Codes:**
+
+- `200 OK` - Always returned for an authenticated request (empty list if no conversations)
+- `401 Unauthorized` - Missing, invalid, or expired token
+- `429 Too Many Requests` - Rate limit exceeded
+
+---
+
+### 5. Delete Conversation
+
+**Purpose:** Permanently delete a specific conversation and all its messages
+
+**Authentication:** Required
+
+```http
+DELETE /api/conversation/{conversation_id}
+```
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+```
+
+**Path Parameters:**
+
+- `conversation_id` (required): The UUID of the conversation to delete
+
+**Response (Success):**
+
+```text
+204 No Content
+(empty body)
+```
+
+**Error Response:**
+
+```json
+{
+  "error": "Conversation not found"
+}
+```
+
+**Status Codes:**
+
+- `204 No Content` - Conversation deleted successfully
+- `400 Bad Request` - Invalid `conversation_id` format (not a UUID)
+- `401 Unauthorized` - Missing, invalid, or expired token
+- `404 Not Found` - Conversation does not exist or is not owned by the authenticated user
+- `429 Too Many Requests` - Rate limit exceeded
+
+**Notes:**
+
+- Deletion cascades to all messages and bookmarks associated with the conversation
+- A second `DELETE` on the same `conversation_id` returns `404` — the operation is not idempotent once the resource is gone
+- Non-enumerating: `404` is returned for both missing and cross-user conversations; clients cannot distinguish the two cases
+- All error responses use `{"error": "..."}` — not FastAPI's default `{"detail": "..."}` shape
 
 ---
 
@@ -342,7 +453,7 @@ X-API-Key: your-api-key-here
 
 3. Orchestrator → Frontend Response
    {
-     "conversation_id": "conv_abc123",
+     "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
      "response": "Yes, patient 123 meets the criteria [1][2]...",
      "sources": [...]
    }
@@ -356,9 +467,10 @@ X-API-Key: your-api-key-here
 
 ```typescript
 // src/api/orchestrator.ts
+// Token acquisition: see docs/AUTHENTICATION_SETUP.md for how to obtain a
+// Cognito access token (fetchAuthSession from aws-amplify/auth).
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
-const API_KEY = import.meta.env.VITE_API_KEY || '';
 
 export interface QueryRequest {
   query: string;
@@ -411,12 +523,12 @@ export class QueryError extends Error {
   }
 }
 
-export async function sendQuery(request: QueryRequest): Promise<QueryResponse> {
+export async function sendQuery(request: QueryRequest, token: string): Promise<QueryResponse> {
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-API-Key': API_KEY,
+      'Authorization': `Bearer ${token}`,
     },
     body: JSON.stringify(request),
   });
@@ -440,20 +552,21 @@ export async function checkHealth() {
 }
 
 export async function getConversation(
-  conversationId: string
+  conversationId: string,
+  token: string,
 ): Promise<ConversationHistoryResponse> {
   const response = await fetch(
     `${API_BASE_URL}/api/conversation/${conversationId}`,
     {
       headers: {
-        'X-API-Key': API_KEY,
+        'Authorization': `Bearer ${token}`,
       },
     }
   );
 
   if (!response.ok) {
     if (response.status === 401) {
-      throw new Error('Unauthorized: Invalid API key');
+      throw new Error('Unauthorized: invalid or expired token');
     }
     if (response.status === 404) {
       throw new Error('Conversation not found');
@@ -464,13 +577,47 @@ export async function getConversation(
 
   return response.json();
 }
+
+export interface ConversationSummary {
+  conversation_id: string;
+  title: string | null;  // always present, may be null — render a fallback
+  created_at: string;    // ISO 8601
+  updated_at: string;    // ISO 8601
+  message_count: number;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  count: number;
+}
+
+export async function getConversations(
+  token: string,
+): Promise<ConversationListResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/conversations`, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new Error('Unauthorized: invalid or expired token');
+    }
+    const errorData: ErrorResponse = await response.json();
+    throw new Error(errorData.error);
+  }
+
+  return response.json();
+}
+
 ```
 
 ---
 
 ## Developer Reference
 
-For implementation details — service architecture, code conventions, and how to develop the orchestrator — see [`docs/components/llm_orchestrator.md`](docs/components/llm_orchestrator.md).
+For implementation details — service architecture, code conventions, and how to develop the orchestrator — see [`llm-orchestrator/README.md`](../llm-orchestrator/README.md).
 
 ---
 
@@ -484,18 +631,17 @@ AWS_REGION=us-east-1
 BEDROCK_MODEL_ID=<bedrock-model-id>
 BEDROCK_KB_ID=<knowledge-base-id>
 MCP_SERVER_URL=http://mcp-server:8000
-API_KEY=<your-secret-api-key>
-DEV_MODE=true                        # Set to true to bypass auth in local development
+COGNITO_REGION=us-east-1
+COGNITO_USER_POOL_ID=<your-pool-id>
+COGNITO_CLIENT_ID=<your-client-id>
 FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for CORS
 ```
 
-**API Key Configuration:**
+**Authentication Configuration:**
 
-- Generate a secure random API key: `openssl rand -hex 32`
-- Keep this value secret - never commit to git
-- `API_KEY` is required unless `DEV_MODE=true` is set — the server will refuse to start if neither is configured
-- In local development, set `DEV_MODE=true` in your `.env` file to bypass auth without needing a key
-- Frontend must set `VITE_API_KEY` in `chat-ui/.env` to match the backend API key
+- All three Cognito variables are required — the server will refuse to start if any are missing
+- Local development requires a real Cognito access token; see `docs/AUTHENTICATION_SETUP.md` for token acquisition
+- There is no bypass mode — every request to a protected endpoint must carry a valid Bearer token
 
 **CORS Configuration:**
 
@@ -510,69 +656,92 @@ FRONTEND_URL=https://your-app.com    # Optional: Production frontend origin for 
 ### Example Queries
 
 ```bash
-# Test 1: Health check
+# Obtain a token first — see docs/AUTHENTICATION_SETUP.md for full instructions.
+# Quick CLI method (requires AWS credentials and ADMIN_NO_SRP_AUTH enabled):
+# TOKEN=$(aws cognito-idp admin-initiate-auth ... | jq -r '.AuthenticationResult.AccessToken')
+
+# Test 1: Health check (no token required)
 curl http://localhost:8080/health
 
 # Test 2: Simple query (no conversation_id)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What is diabetes?"}'
 
 # Test 3: Follow-up query (with conversation_id)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
-  -d '{"query": "What are the symptoms?", "conversation_id": "conv_abc123"}'
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"query": "What are the symptoms?", "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"}'
 
 # Test 4: Patient data query
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": "What is patient 12345'\''s blood pressure?"}'
 
 # Test 5: Invalid query (empty)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key-here" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"query": ""}'
 
 # Test 6: Get conversation history
-curl http://localhost:8080/api/conversation/conv_abc123 \
-  -H "X-API-Key: your-api-key-here"
+curl http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN"
 
-# Test 7: Get non-existent conversation (should return 404)
+# Test 7: List conversations
+curl http://localhost:8080/api/conversations \
+  -H "Authorization: Bearer $TOKEN"
+
+# Expected: 200 with conversations array (empty if no prior queries)
+
+# Test 7b: Get non-existent conversation (should return 404)
 curl http://localhost:8080/api/conversation/invalid_id \
-  -H "X-API-Key: your-api-key-here"
+  -H "Authorization: Bearer $TOKEN"
 
-# Test 8: Query without API key (should return 401)
+# Test 7c: Delete a conversation (replace UUID with a real conversation_id)
+curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN" \
+  -i
+
+# Expected: HTTP/1.1 204 No Content, empty body
+
+# Test 7d: Second delete on same ID (should return 404)
+curl -X DELETE http://localhost:8080/api/conversation/3fa85f64-5717-4562-b3fc-2c963f66afa6 \
+  -H "Authorization: Bearer $TOKEN"
+
+# Expected: 404  {"error": "Conversation not found"}
+
+# Test 8: Query without token (should return 401)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
   -d '{"query": "What is diabetes?"}'
 
-# Test 9: Query with invalid API key (should return 401)
+# Test 9: Query with invalid token (should return 401)
 curl -X POST http://localhost:8080/api/query \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: invalid-key" \
+  -H "Authorization: Bearer invalid-token" \
   -d '{"query": "What is diabetes?"}'
 
 # Test 10: CORS preflight request (should return CORS headers)
 curl -X OPTIONS http://localhost:8080/api/query \
   -H "Origin: http://localhost:3000" \
   -H "Access-Control-Request-Method: POST" \
-  -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
+  -H "Access-Control-Request-Headers: Content-Type, Authorization" \
   -v
 
 # Expected response headers:
 # Access-Control-Allow-Origin: http://localhost:3000
 # Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS
-# Access-Control-Allow-Headers: Content-Type, X-API-Key
+# Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID, X-Trace-ID
 
 # Test 11: Rate limiting (send 21 requests rapidly, 21st should return 429)
 for i in {1..21}; do
   curl -X POST http://localhost:8080/api/query \
     -H "Content-Type: application/json" \
-    -H "X-API-Key: your-api-key-here" \
+    -H "Authorization: Bearer $TOKEN" \
     -d '{"query": "Test rate limit"}' \
     -w "\nRequest $i: HTTP %{http_code}\n"
 done
@@ -582,16 +751,16 @@ done
 
 ---
 
-## Planned Enhancements
+## Upcoming Work
 
-Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is documented in [`docs/plans/phase_2_orchestrator.md`](docs/plans/phase_2_orchestrator.md). The API contract (endpoints, request/response shapes) does not change in Phase 2.
+Planned API additions (response streaming, conversation title generation) are tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md).
 
 ---
 
 ## Notes
 
-- **Conversation storage**: In-memory only. Conversations are lost when container restarts.
-- **Rate limiting**: 20 requests per minute per API key. Rate limits reset on container restart. Returns `429 Too Many Requests` when exceeded.
+- **Conversation storage**: PostgreSQL (`user_data` database). Conversations persist across container restarts. Conversations inactive for more than `CONV_RETENTION_DAYS` days (default: 30) are automatically removed.
+- **Rate limiting**: Keyed by JWT `sub` claim. `POST /api/query` is limited to 20 requests per minute (Bedrock calls are expensive). Conversation management endpoints (`GET /api/conversation/{id}`, `GET /api/conversations`, `DELETE /api/conversation/{id}`) are limited to 100 requests per minute. Each endpoint has its own independent bucket — conversation calls do not count against the query limit. Rate limit state resets on container restart. Returns `429 Too Many Requests` when exceeded.
 - **Error logging**: All errors should be logged internally but return simple error messages to frontend
 - **Citations**: The orchestrator is responsible for parsing citation markers `[1]`, `[2]` from Claude's response and matching them to sources
 - **New chat**: Frontend generates a new conversation by omitting `conversation_id` in next query
@@ -607,7 +776,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 **Common causes:**
 
 1. Frontend origin not in the server's `allow_origins` list
-2. Custom header (`X-API-Key`) not in `allow_headers`
+2. `Authorization` header not in `allow_headers`
 3. Typo in origin URL (check trailing slashes)
 
 **Diagnosis:**
@@ -615,7 +784,7 @@ Phase 2 (MCP integration, agentic tool_use routing, RAG-as-tool refactor) is doc
 Check the browser Network tab for the preflight OPTIONS request and verify the response includes:
 
 - `Access-Control-Allow-Origin: http://localhost:5173` (or your origin)
-- `Access-Control-Allow-Headers: Content-Type, X-API-Key`
+- `Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID, X-Trace-ID`
 
 Test preflight manually:
 
@@ -623,32 +792,32 @@ Test preflight manually:
 curl -X OPTIONS http://localhost:8080/api/query \
   -H "Origin: http://localhost:5173" \
   -H "Access-Control-Request-Method: POST" \
-  -H "Access-Control-Request-Headers: Content-Type, X-API-Key" \
+  -H "Access-Control-Request-Headers: Content-Type, Authorization" \
   -v
 ```
 
 **Common causes from the frontend side:**
 
 - Origin URL doesn't match what's in the server's allow-list (check `VITE_API_URL`, no trailing slashes)
-- Missing `X-API-Key` in request headers
+- Missing `Authorization` header in request
 - Production deploy: `FRONTEND_URL` env var not set on the server to match your deployed domain
 
 ---
 
 ## Security Considerations
 
-**API Key Authentication:**
+**JWT Bearer Authentication (Cognito RS256):**
 
-- Simple header-based authentication (`X-API-Key`)
-- Single shared key for all users — no per-user identity
+- Every protected request must carry a valid Cognito access token in the `Authorization: Bearer` header
+- Tokens are verified against Cognito's public JWKS endpoint (RS256 signature + issuer + `token_use` claim)
+- Tokens expire after 1 hour; clients must refresh via Cognito before expiry
+- There is no bypass mode — `DEV_MODE` has been removed
 
 **Best Practices:**
 
-- Generate secure random keys: `openssl rand -hex 32`
-- Never commit API keys to git
-- Store keys in environment variables
-- Use different keys for dev/staging/production
-- Set `DEV_MODE=true` explicitly for local development (never in staging/production)
+- Never commit tokens or credentials to git
+- Store Cognito config in environment variables (Pool ID, Client ID)
+- Use separate Cognito user pools or app clients for dev/staging/production
 
 **HTTPS/TLS:**
 
@@ -663,4 +832,4 @@ TLS is enforced at the infrastructure level (AWS ALB), not in the application co
 
 **Production requirements:** HTTPS/TLS for all API traffic (mandatory for PHI), audit logging of patient data access, secure credential storage (AWS Secrets Manager), HIPAA compliance.
 
-Planned auth upgrades (JWT/Cognito, RBAC) are tracked in the longer-term backlog.
+Role-based access control (RBAC) and per-user conversation persistence are tracked in the longer-term backlog.

@@ -15,7 +15,7 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql+asyncpg://dev:devpass@database:5432/healthcare
+      - DATABASE_URL=postgresql+asyncpg://dev:devpass@database:5432/patient_data
     networks:
       - capstone
     depends_on:
@@ -35,6 +35,7 @@ services:
       - .env
     environment:
       - MCP_SERVER_URL=http://mcp-server:8000
+      - USER_DB_URL=postgresql://dev:devpass@database:5432/user_data
       - OBS_LOG_TARGET=${OBS_LOG_TARGET:-container+response}
     networks:
       - capstone
@@ -69,7 +70,7 @@ services:
     container_name: capstone-database
     image: postgres:15
     environment:
-      POSTGRES_DB: healthcare
+      POSTGRES_DB: postgres
       POSTGRES_USER: dev
       POSTGRES_PASSWORD: devpass
     ports:

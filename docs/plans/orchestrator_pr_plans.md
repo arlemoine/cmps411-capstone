@@ -2,128 +2,217 @@
 
 ## Purpose
 
-This file is the persistent ledger for LLM Orchestrator PR planning.
-Use it as the source of truth across sessions.
+This document is the source of truth for active LLM Orchestrator planning.
+It is optimized for cross-session continuity and near-term execution.
 
-## Usage
+## Scope Rules
 
-1. Add new planned PRs under "Planned PRs".
-2. Move completed PRs to "Completed PRs".
-3. Keep scope limited to llm-orchestrator unless explicitly expanded.
-4. For cross-cutting work, list infra asks under "Infra Handoff" instead of editing infra files from this plan.
+1. Keep implementation scope focused on `llm-orchestrator` unless explicitly expanded.
+2. Treat this file as the active execution ledger for the next 1-2 weeks.
+3. Move deferred work to `docs/plans/future_orchestrator_roadmap.md`.
 
-## Active Plan (March 22, 2026)
+## Active Focus (April 2026)
 
-### Current Focus
+### Major Development Focus
 
-- Preserve container+response observability as the default for rapid iteration and frontend-visible diagnostics.
-- Keep telemetry scope focused on `POST /api/query` latency and error causality.
-- PR5 is merged. Current implementation focus is PR6 (operational handoff + team triage workflow).
+Conversation management UX and streaming — PRs A–E (auth, persistence, doc refresh) are
+complete. Next focus: delete conversation (PR F), response streaming (PR G), and title
+generation (PR H).
 
-### PR5: Telemetry Schema Hardening
+## Execution Plan (Incremental PR Sequence)
 
-- Standardize minimal telemetry fields shared by endpoint, router, and service-stage events.
-- Require `request_id`, `conversation_id` (when available), `stage`, `status`, `duration_ms`, and `error_class` (if any).
-- Ensure all failure paths include stage attribution.
-- Next execution slice:
-  - Add explicit schema assertions in service/unit tests for required fields.
-  - Normalize stage naming values and ensure one completion outcome per service call.
-  - Verify token metrics and usage-presence signaling remain low-cardinality.
-- Implementation status (working branch):
-  - Added explicit `stage` attribution for `/api/query` request lifecycle telemetry (`query.request`) in start/completion events and duration metric dimensions.
-  - Added schema assertions in orchestrator observability tests for required completion fields (`stage`, `status`, `duration_ms`, and `error_class` on error paths) across Bedrock, RAG, MCP, QueryRouter, and `/api/query` integration coverage.
-  - Added integration coverage for `/api/query` 502 path to verify completion telemetry contains stage attribution and error class.
-  - Expanded `/api/query` integration error-path coverage to include `BedrockServiceError`, `RAGServiceError`, `MCPServiceError`, and `QueryRouterError`, all asserting stage-attributed completion telemetry.
-  - Added Bedrock token metric cardinality assertions ensuring dimensions remain low-cardinality (`stage`, `direction`) while `usage_present` and `model_id` remain fields.
-  - Verification evidence: `python -m pytest --tb=short -q` in `llm-orchestrator` passed (`171 passed`).
+### PR A: JWT Auth Foundation ✅ MERGED
 
-### PR6: Infra Handoff Document
+Cognito JWT verification, `UserPrincipal` from `sub` claim, JWKS validation.
+Removed `DEV_MODE` bypass. Protected endpoints require Bearer access token; `/health` remains open.
 
-- Goal:
-  - Make slow-query diagnosis repeatable in testing: any teammate should answer "why was this query slow?" in under 5 minutes using one `request_id`.
-- Deliverables:
-  - Add a dedicated runbook with a strict 5-minute triage flow and root-cause template.
-  - Add local (`docker compose logs`) and CloudWatch Logs Insights query examples for `request_id` filtering.
-  - Document interpretation guidance for request, router, and service-stage telemetry (Bedrock/RAG/MCP).
-  - Document rollback/disable toggles and env behavior (`OBS_LOG_TARGET`).
-  - Cross-link runbook from orchestrator component docs for discoverability.
-- Verification:
-  - Dry run on at least 3 known slow test queries and capture one-line root cause summary for each.
-  - Confirm a teammate unfamiliar with implementation can follow runbook without code changes.
+### PR B: Repository Abstraction + In-Memory Adapter ✅ MERGED
 
-## Planned PRs (Template)
+`AbstractConversationRepository`, `ConversationService`, `InMemoryConversationRepository`.
+Route handlers decoupled from global state; ownership enforcement at service boundary.
 
-### PRX: <title>
+### PR C: PostgreSQL Persistence ✅ MERGED
 
-- Goal:
-- Files:
-- Risks:
-- Verification:
-- Merge criteria:
+`PostgresConversationRepository` backed by `user_data` DB. JIT user provisioning via `pg_advisory_xact_lock`.
+Cognito `sub` → `user_identities` → internal UUID. `USER_DB_URL` required at startup. Sources stored in `messages.sources` JSONB.
 
-## Completed PRs
+### PR D: User-Scoped Conversation Listing + Contract Polish ✅ MERGED
 
-- PR1: Observability Foundation (Merged PR #23)
-  - Added observability helpers module.
-  - Added unit tests for config parsing, context propagation, sampling, event emission, and EMF metrics.
-  - Added payload hardening to prevent metric/dimension overwrite collisions.
-  - Added non-finite float rejection for sample rate and metric value.
-  - Preserved endpoint behavior (no API contract changes).
+`GET /api/conversations` returns all conversations for the authenticated user, sorted by `updated_at` DESC.
+`ConversationSummary` + `ConversationListResponse` models. TypeScript client types added to API spec.
 
-- PR2: API Request Lifecycle Telemetry
-  - Loaded `ObservabilityConfig` at startup and stored it on `app.state`.
-  - Added request context middleware with `X-Request-ID` / `X-Trace-ID` support and generated fallback IDs.
-  - Added `/api/query` lifecycle events (`started`, `completed`) and total duration EMF metric (`orchestrator.query.duration_ms`).
-  - Added conversation correlation by setting `conversation_id` in request context once resolved.
-  - Preserved response contracts and status mappings while adding telemetry for success/failure paths.
-  - Added integration coverage in `llm-orchestrator/tests/integration/test_query_observability.py`.
+### PR E: Doc Refresh + Minor Contract Polish ✅ MERGED
 
-- PR3: API Query Workflow Telemetry (Merged PR #26)
-  - Instrumented `QueryRouter` lifecycle summary telemetry for success/error outcomes.
-  - Added dispatch-stage slow and error detail events with stage attribution.
-  - Wired startup `ObservabilityConfig` into `QueryRouter` construction.
-  - Added router telemetry unit coverage and startup wiring integration coverage.
-  - Hardened async tests with class-level markers for strict-mode compatibility.
+Goal:
 
-- PR4: External Boundary Telemetry (Merged PR #27)
-  - Instrumented Bedrock, RAG, and MCP service boundaries for latency and error attribution.
-  - Added Bedrock token and retry telemetry (`orchestrator.bedrock.tokens_total`, `orchestrator.bedrock.retry_count`).
-  - Added completion events for service stages with success/error status and stage attribution.
-  - Addressed review follow-ups: single completion outcome for unexpected stop reasons, safer DEV_MODE test isolation via monkeypatch, and token usage-presence signaling.
-  - Validated full orchestrator suite in container after merge preparation.
+- Bring all documentation into sync with what has actually been implemented. Stale docs are a
+  liability — engineers and Claude Code sessions use them as the source of truth. This PR also
+  bundles two small contract fixes that are low cost and improve consistency.
 
-- PR5: Telemetry Schema Hardening (Merged)
-  - Standardized required completion telemetry fields across endpoint/router/service boundaries.
-  - Added explicit stage attribution and error-class assertions in observability tests.
-  - Expanded integration error-path coverage for `/api/query` completion telemetry.
+Doc updates:
 
-## Infra Handoff
+- **Authentication docs** (`docs/AUTHENTICATION_SETUP.md`, `docs/components/authentication_quickstart.md`):
+  These still describe the pre-PR-A design. They reference the wrong token type, contain backend
+  implementation instructions that are already done, and describe email as a stable identifier
+  (which is no longer how the system works). Update to reflect what was actually built.
+- **`llm-orchestrator/README.md` references**: The API spec links to `docs/components/llm_orchestrator.md`
+  as the developer reference for the orchestrator, but that file is now `llm-orchestrator/README.md`.
+  Update the link in the API spec and anywhere else it appears.
+- **`docs/plans/orchestrator_pr_plans.md`**: Update active focus section after this PR lands.
 
-- Required ECS env vars (1 total):
-  - `OBS_LOG_TARGET` — Single routing mode for observability writes.
-    - `off`: disable structured observability events and metrics.
-    - `container`: write structured observability logs to container stdout only.
-    - `cloudwatch`: write structured observability logs to stdout and mirror to CloudWatch via existing ECS logging.
-    - `container+cloudwatch`: same behavior as `cloudwatch`, explicit dual-target naming for team clarity.
-    - `container+response`: container stdout plus include captured raw events in `/api/query` response `debug_observability`.
-    - `cloudwatch+response`: stdout + CloudWatch mirror plus response debug payload.
-    - `container+cloudwatch+response`: full mirror plus response debug payload.
-- Hardcoded values (current implementation):
-  - Metrics namespace: `HealthcareAI/Orchestrator` (app-specific, not environment-specific).
-  - Sample rate: `1.0` (100%; currently fixed).
-- Optional IAM permissions:
-  - `OBS_LOG_TARGET=container` or `container+response`: none beyond container log collection.
-  - `OBS_LOG_TARGET=cloudwatch`, `container+cloudwatch`, `cloudwatch+response`, or `container+cloudwatch+response`: use existing ECS/CloudWatch log delivery path; no direct CloudWatch Metrics API calls required.
-- Verification steps:
-  - Local verification (all non-`off` targets): confirm JSON log events with `event=orchestrator.query.request.started` and `event=orchestrator.query.request.completed`.
-  - Local verification (all non-`off` targets): confirm structured metric payload includes `orchestrator.query.duration_ms`.
-  - Mirror verification (`cloudwatch` or `container+cloudwatch`): confirm the same JSON payloads appear in CloudWatch log streams.
-- Rollback toggles:
-  - Set `OBS_LOG_TARGET=off` to disable observability emission.
-  - Set `OBS_LOG_TARGET=container` to keep container rapid-iteration visibility while disabling CloudWatch mirror.
-  - Use non-`+response` modes to disable response debug payloads while keeping log emission.
+Rate limit adjustment:
 
-## Alignment Checkpoint (March 20, 2026)
+All endpoints currently share one rate limit bucket (20 requests/minute per user). Read-only
+endpoints like "list conversations" and "get conversation history" are cheap database reads that
+do not touch AI services. They should have a more generous limit so normal frontend page-load
+behavior (sidebar load, conversation resume) does not eat into the quota for actual AI queries.
+The query endpoint limit stays as-is; the read-only endpoints should be raised.
 
-- Planning and docs use a local-first model with optional CloudWatch mirror controlled by `OBS_LOG_TARGET`.
-- Observability scope is intentionally focused on `POST /api/query` latency and error causality.
+Datetime format consistency:
+
+The API spec documents timestamps in `Z` format (e.g., `2026-03-15T10:00:00Z`), but the backend
+serializes them with a `+00:00` offset. Both are correct but the inconsistency makes the spec
+misleading and can cause test assertion failures. Normalize serialization to match the documented format.
+
+Questions to consider:
+
+- What wording changes are needed in the auth docs to be accurate without over-explaining
+  implementation details that belong in the code?
+- Are there any other doc pages that reference the old auth design or old token type?
+- Should the rate limit adjustment be documented prominently in the API spec so the frontend
+  team knows what to expect?
+
+### Cleanup PR: Remove In-Memory Layer Artifacts ✅ MERGED
+
+Removed all transitional infrastructure introduced in PRs B–C that was retained
+for test-only use after PostgreSQL became the mandatory runtime backend.
+
+- Deleted `conversation_manager.py` and `repositories/in_memory.py` (in-memory adapter
+  and the `ConversationManager` it wrapped)
+- Deleted `repositories/base.py` (`AbstractConversationRepository` ABC —
+  one concrete implementation remaining, abstraction no longer warranted)
+- Moved `ConversationNotFoundError` from `repositories/base.py` → `models.py`
+  (domain exception, not storage-layer)
+- Flattened `repositories/` subfolder — `postgres_conversation_repo.py` promoted to
+  `src/` alongside `auth.py`, `models.py`, etc.
+- Updated `test_query.py` to use the real `PostgresConversationRepository` instead of
+  injecting a fresh in-memory store per test
+
+### PR F: Delete Conversation Endpoint ✅ MERGED
+
+Goal:
+
+- Allow users to delete conversations they no longer need. This is a standard, expected feature
+  of any chat application — users need the ability to manage their own history, and without it
+  the interface feels incomplete. A sidebar full of old conversations with no way to clean them
+  up is poor UX.
+
+What it does:
+
+- A user sends a delete request for a conversation they own.
+- The conversation and all its messages are immediately and permanently removed.
+- The user's conversation list updates to no longer include it.
+- Requests for conversations that don't exist or belong to another user return a not-found
+  response (same non-enumerating semantics used on the read endpoints).
+
+How the frontend uses it:
+
+The frontend sidebar needs a delete action (trash icon, swipe-to-delete, etc.) that calls this
+endpoint, then removes the item from the local list. If the deleted conversation is currently
+open, the frontend should navigate to a new or empty state.
+
+Questions to consider:
+
+- Are there any related records beyond messages that need to be cleaned up on delete?
+- Should the API spec include a `DELETE` curl example in the testing section?
+
+### PR G: Response Streaming
+
+Goal:
+
+- Deliver AI responses progressively as they are generated rather than waiting for the full
+  response before returning anything to the user. This is the single biggest perceived-latency
+  improvement available and is a standard expectation for modern chat UIs.
+
+What it does:
+
+- The query endpoint streams response tokens to the frontend as they arrive from Bedrock.
+- The frontend can begin rendering text immediately, giving the impression of a much faster
+  response.
+- Tool activity (when the AI is calling MCP or RAG) can be surfaced as intermediate status
+  events so the user knows something is happening.
+
+How the frontend uses it:
+
+The frontend switches from a single fetch-and-render pattern to consuming a streamed response
+(SSE or chunked transfer). The existing non-streaming query endpoint is replaced by the
+streaming endpoint — there is no fallback.
+
+Questions to consider:
+
+- What streaming transport is most appropriate — SSE (Server-Sent Events) or chunked HTTP?
+- How should tool activity events (RAG search, MCP lookup) be represented in the stream?
+- How does conversation persistence interact with streaming — when are messages written to the
+  DB relative to the stream?
+
+### PR H: Conversation Title Generation
+
+Goal:
+
+- Automatically assign a meaningful title to each conversation so that the sidebar shows
+  something useful instead of a blank or truncated placeholder. Today `title` is always `null`
+  and the frontend has to display a fallback. This PR makes titles a real, populated field.
+
+What it does:
+
+- When a new conversation starts and the first exchange completes, the backend generates a short
+  descriptive title based on the content of that exchange.
+- The title is stored on the conversation and returned in the conversation listing endpoint.
+- The frontend sidebar can display real titles without additional effort.
+
+How the frontend uses it:
+
+The frontend loads `GET /api/conversations` to populate the sidebar. With this PR, the `title`
+field will be a real string instead of `null`. The frontend's existing null-fallback logic can
+be removed or kept as a safety net for older conversations (which will remain `null` permanently
+— no backfill).
+
+Key design question — when and how is the title generated:
+
+Generating the title during the first query response is the wrong approach — that is when the
+user is most impatient, and adding title generation latency compounds the worst moment in the
+workflow. Two better options:
+
+- **Async server-side:** The server generates the title in the background after the first query
+  completes, without making the user wait. The title appears the next time the user loads their
+  conversation list. No UX impact, but not immediately visible in the same session.
+- **Client-triggered endpoint:** The frontend calls a dedicated title endpoint after receiving
+  and displaying the first response, at a moment when the user is reading and latency is
+  invisible. Gives the frontend control over timing.
+
+Note on sequencing with PR G: Response streaming significantly simplifies the title generation
+problem. With streaming, the user is already seeing content arrive token-by-token, which means
+the backend has time to generate a title in parallel and can deliver it as a final event in the
+stream — making the timing problem disappear. This is why PR H is planned after PR G.
+
+Questions to consider:
+
+- Which timing approach (async server-side vs. client-triggered endpoint) fits better with how
+  the frontend team plans to build the sidebar? Does the streaming implementation from PR G
+  change this answer?
+- Should LLM-based summarization be used (e.g., "Patient 12345 blood pressure history"), or is
+  a simpler rule-based approach sufficient?
+- Should titles be user-editable after generation? If so, same PR or separate?
+
+## Security Decisions
+
+1. Protected endpoints trust identity only from verified Bearer JWT.
+2. Request body/query parameters must not carry authoritative user identity.
+3. Conversation ownership is enforced server-side for all read/write operations.
+4. Use non-revealing not-found semantics for cross-user conversation access.
+
+## Review Cadence
+
+1. Update this document at least once per PR merge or scope change.
+2. Keep active sections concise and execution-focused.
+3. Move out-of-scope ideas to `docs/plans/future_orchestrator_roadmap.md`.

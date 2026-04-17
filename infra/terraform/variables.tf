@@ -1,48 +1,52 @@
 variable "aws_region" {
   description = "AWS region to deploy resources"
-  type = string
-  default = "us-east-1"
+  type        = string
+  default     = "us-east-1"
 }
 
 variable "environment" {
   description = "Environment name (dev, staging, prod)"
-  type = string
-  default = "dev"
+  type        = string
+  default     = "dev"
 }
 
 variable "project_name" {
   description = "Project name for resource naming"
-  type = string
-  default = "healthcare-ai"
+  type        = string
+  default     = "healthcare-ai"
 }
 
 variable "db_name" {
-  description = "Database name"
+
+  description = "Initial database name for RDS (postgres default, app creates patient_data and user_data)"
+
   type = string
-  default = "healthcare"
+
+  default = "postgres"
+
 }
 
 variable "db_username" {
   description = "Database master username"
-  type = string
-  default = "dbadmin"
+  type        = string
+  default     = "dbadmin"
 }
 
 variable "db_password" {
   description = "Database master password"
-  type = string
-  sensitive = true
+  type        = string
+  sensitive   = true
   # This is set in terraform.tfvars
 }
 
 variable "container_cpu" {
   description = "CPU units for containers (1024 = 1 vCPU)"
-  type = number
-  default = 256
+  type        = number
+  default     = 256
 }
 
 variable "container_memory" {
   description = "Memory for containers in MB"
-  type = number
-  default = 512
+  type        = number
+  default     = 512
 }

@@ -1,13 +1,15 @@
 """
-Pydantic request and response models for the LLM Orchestrator API.
-Centralized here so main.py stays focused on routing/middleware,
-and so services can import shared types without circular dependencies.
+Pydantic request and response models, internal dataclasses, and domain
+exceptions for the LLM Orchestrator API. Centralized here so main.py stays
+focused on routing/middleware, and so services can import shared types without
+circular dependencies.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 
 # ── Request Models ────────────────────────────────────────────────
@@ -19,8 +21,8 @@ class QueryRequest(BaseModel):
     query: str = Field(..., min_length=1, description="The user's question")
     conversation_id: Optional[str] = Field(
         None,
-        pattern=r"^conv_[a-z0-9]{12}$",
-        description="Optional conversation ID for multi-turn conversations",
+        pattern=r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        description="Optional conversation ID (UUID) for multi-turn conversations",
     )
 
 
@@ -73,6 +75,40 @@ class ConversationHistoryResponse(BaseModel):
     message_count: int
 
 
+class ConversationSummary(BaseModel):
+    """A single item in a conversation listing.
+
+    title is always present in the response but may be null — nothing
+    populates it in the current implementation. Clients should render
+    a fallback (e.g., the first user message) when title is null.
+    """
+
+    conversation_id: str
+    title: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int
+
+    @field_serializer("created_at", "updated_at")
+    def serialize_dt(self, dt: datetime) -> str:
+        # Strip tzinfo before formatting so the output is identical whether
+        # the datetime is timezone-aware (in-memory adapter, TIMESTAMPTZ) or
+        # timezone-naive (asyncpg TIMESTAMP columns), then append Z explicitly.
+        return dt.replace(tzinfo=None).isoformat() + "Z"
+
+
+class ConversationListResponse(BaseModel):
+    """GET /api/conversations response.
+
+    Returns all conversations owned by the authenticated user,
+    sorted by updated_at DESC (most recently active first).
+    No pagination — all results returned in one response.
+    """
+
+    conversations: List[ConversationSummary]
+    count: int
+
+
 class ErrorResponse(BaseModel):
     """Standard error response body."""
 
@@ -116,3 +152,14 @@ class ConverseResult:
     text: str = ""
     tool_requests: list["ToolRequest"] = field(default_factory=list)
     raw_message: dict = field(default_factory=dict)
+
+
+# ── Exceptions ────────────────────────────────────────────────────
+
+
+class ConversationNotFoundError(Exception):
+    """Raised when a conversation does not exist or the caller is not its owner.
+
+    These two cases are intentionally indistinguishable to prevent enumeration
+    of conversation IDs belonging to other users (non-enumerating 404 semantics).
+    """

@@ -9,6 +9,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 
+from auth import UserPrincipal, get_current_user
 from models import QueryResponse, Source
 from services.bedrock_service import BedrockServiceError
 from services.mcp_service import MCPServiceError
@@ -42,14 +43,16 @@ def mock_router():
 def query_client(client, mock_router):
     """TestClient with app.state.query_router replaced by a mock.
 
-    Builds on the existing dev-mode 'client' fixture from conftest.py and
-    injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
+    Builds on the existing 'client' fixture from conftest.py (User A, sub=test-sub-abc123)
+    and injects a mock QueryRouter so tests never hit real AWS or MCP endpoints.
+    Uses the real PostgresConversationRepository already wired at startup.
     """
     from main import app
 
+    prior_router = getattr(app.state, "query_router", None)
     app.state.query_router = mock_router
     yield client
-    app.state.query_router = None
+    app.state.query_router = prior_router
 
 
 # ── Behaviour tests (require query_client) ────────────────────────────────────
@@ -71,10 +74,14 @@ class TestQueryEndpointBehaviour:
         assert "sources" in body
 
     def test_query_returns_valid_conversation_id(self, query_client):
-        """The returned conversation_id matches the conv_<12 hex> format."""
+        """The returned conversation_id is a UUID."""
         response = query_client.post("/api/query", json={"query": "What is diabetes?"})
         conv_id = response.json()["conversation_id"]
-        assert re.match(r"^conv_[a-z0-9]{12}$", conv_id), f"Unexpected conv_id: {conv_id!r}"
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            conv_id,
+            re.IGNORECASE,
+        ), f"Unexpected conv_id: {conv_id!r}"
 
     def test_query_response_has_sources_list(self, query_client):
         """The sources field is a list (may be empty)."""
@@ -85,7 +92,12 @@ class TestQueryEndpointBehaviour:
         """Omitting conversation_id generates a fresh conversation."""
         response = query_client.post("/api/query", json={"query": "What is diabetes?"})
         assert response.status_code == 200
-        assert response.json()["conversation_id"].startswith("conv_")
+        conv_id = response.json()["conversation_id"]
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            conv_id,
+            re.IGNORECASE,
+        )
 
     def test_query_continues_existing_conversation(self, query_client):
         """Providing an existing conversation_id returns the same id."""
@@ -108,7 +120,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_502_on_mcp_error(self, query_client, mock_router):
         """An MCPServiceError from the router results in HTTP 502 with conversation_id."""
@@ -119,7 +131,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_502_on_router_error(self, query_client, mock_router):
         """A QueryRouterError from the router results in HTTP 502 with conversation_id."""
@@ -130,7 +142,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
     def test_query_returns_500_with_conversation_id_on_unexpected_error(self, query_client, mock_router):
         """An unexpected exception returns 500 with conversation_id preserved."""
@@ -141,7 +153,7 @@ class TestQueryEndpointBehaviour:
         body = response.json()
         assert "error" in body
         assert "conversation_id" in body
-        assert body["conversation_id"].startswith("conv_")
+        assert re.match(r"^[0-9a-f-]{36}$", body["conversation_id"], re.IGNORECASE)
 
 
 # ── Input validation tests (use plain client — no router needed) ──────────────
@@ -169,29 +181,48 @@ class TestQueryEndpointValidation:
         assert response.status_code == 401
 
 
+class TestCrossUserOwnership:
+    """Conversation ownership is enforced — one user cannot access another's conversation."""
+
+    def test_cross_user_conv_id_returns_404(self, query_client, mock_router):
+        """User B providing User A's conversation_id receives 404, not 200 or 403."""
+        from main import app
+
+        # User A creates a conversation
+        first = query_client.post("/api/query", json={"query": "What is diabetes?"})
+        assert first.status_code == 200
+        conv_id_a = first.json()["conversation_id"]
+
+        # Override get_current_user to return a different principal (User B),
+        # then restore the prior override so subsequent tests are not affected.
+        user_b = UserPrincipal(sub="test-sub-user-b")
+        prior_override = app.dependency_overrides.get(get_current_user)
+        app.dependency_overrides[get_current_user] = lambda: user_b
+        try:
+            with TestClient(app) as user_b_client:
+                response = user_b_client.post(
+                    "/api/query",
+                    json={"query": "Follow-up", "conversation_id": conv_id_a},
+                )
+        finally:
+            if prior_override is not None:
+                app.dependency_overrides[get_current_user] = prior_override
+            else:
+                app.dependency_overrides.pop(get_current_user, None)
+
+        assert response.status_code == 404
+        body = response.json()
+        assert "error" in body
+        # Must not reveal that the conversation belongs to another user
+        assert "403" not in str(body)
+
+
 @pytest.mark.asyncio
 class TestGlobalExceptionHandler:
     """Tests for the app-level catch-all exception handler."""
 
-    async def test_global_500_includes_debug_in_dev_mode(self):
-        """In DEV_MODE, the global 500 handler includes exception type and message."""
-        import os
-        os.environ["DEV_MODE"] = "true"
-        from main import global_exception_handler
-
-        exc = RuntimeError("test boom")
-        response = await global_exception_handler(None, exc)
-
-        assert response.status_code == 500
-        import json
-        body = json.loads(response.body)
-        assert body["error"] == "Internal server error"
-        assert body["debug"]["exception_type"] == "RuntimeError"
-        assert "test boom" in body["debug"]["exception_message"]
-
-    async def test_global_500_no_debug_without_dev_mode(self, monkeypatch):
-        """Without DEV_MODE, the global 500 handler omits debug details."""
-        monkeypatch.delenv("DEV_MODE", raising=False)
+    async def test_global_500_never_includes_debug_details(self):
+        """The global 500 handler never includes exception details in the response."""
         from main import global_exception_handler
 
         exc = ValueError("secret details")
@@ -206,7 +237,9 @@ class TestGlobalExceptionHandler:
 class TestStartupWiring:
 
     def test_lifespan_passes_observability_config_to_query_router(self, monkeypatch):
-        monkeypatch.setenv("DEV_MODE", "true")
+        monkeypatch.setenv("COGNITO_REGION", "us-east-1")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "us-east-1_TestPool")
+        monkeypatch.setenv("COGNITO_CLIENT_ID", "test-client-id")
         monkeypatch.setenv("OBS_LOG_TARGET", "container+cloudwatch")
         monkeypatch.setenv("OBSERVABILITY_ENV", "test")
         monkeypatch.setenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")

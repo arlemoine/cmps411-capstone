@@ -15,6 +15,6 @@ class TestHealthEndpoint:
         assert data["timestamp"].endswith("Z")
 
     def test_no_auth_required(self, auth_client):
-        """Health checks must succeed without an API key — load balancers send unauthenticated probes."""
-        response = auth_client.get("/health")  # no X-API-Key header
+        """Health checks must succeed without an Authorization header — load balancers send unauthenticated probes."""
+        response = auth_client.get("/health")
         assert response.status_code == 200

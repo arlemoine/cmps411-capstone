@@ -6,15 +6,18 @@ Real query processing logic is added in subsequent implementation chunks.
 """
 
 import asyncio
+import asyncpg
+import base64
+import hashlib
+import json
 import re
 import secrets
 import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -22,9 +25,10 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from conversation_manager import ConversationManager
 from models import (
     ConversationHistoryResponse,
+    ConversationListResponse,
+    ConversationNotFoundError,
     ErrorResponse,
     HealthResponse,
     QueryErrorResponse,
@@ -45,6 +49,9 @@ from observability import (
     stage_timer_elapsed_ms,
     stage_timer_start,
 )
+from auth import UserPrincipal, get_current_user
+from postgres_conversation_repo import PostgresConversationRepository
+from services.conversation_service import ConversationService
 from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
@@ -54,7 +61,10 @@ from services.rag_service import RAGService, RAGServiceError
 
 VERSION = "0.1.0"
 
-_CONV_ID_RE = re.compile(r"^conv_[a-z0-9]{12}$")
+_CONV_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 _REQUEST_ID_HEADER = "X-Request-ID"
 _TRACE_ID_HEADER = "X-Trace-ID"
 _UNHANDLED_EXCEPTION_DIMENSION = "UnhandledException"
@@ -80,14 +90,34 @@ logger = logging.getLogger("orchestrator")
 
 
 def _rate_limit_key(request: Request) -> str:
-    """Key rate limits by API key so each caller gets its own budget.
-    Falls back to IP for unauthenticated requests (e.g. /health)."""
-    return request.headers.get("X-API-Key") or get_remote_address(request)
+    """Key rate limits by user identity so token rotation does not reset a
+    user's rate limit bucket.
+
+    Extracts the sub claim from the unverified JWT payload and hashes it.
+    Hashing prevents the sub value from appearing in slowapi log output.
+    Falls back to IP for unauthenticated requests (e.g. /health) or any
+    token that cannot be decoded.
+
+    NOTE: The JWT payload is decoded WITHOUT signature verification here.
+    This is intentional — full verification happens in get_current_user().
+    The rate limit key only needs to be consistent per user; a forged sub
+    can affect rate limit fairness but not access control.
+    """
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        try:
+            payload_b64 = auth_header[7:].split(".")[1]
+            padding = "=" * (4 - len(payload_b64) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding))
+            sub = payload.get("sub")
+            if sub:
+                return hashlib.sha256(sub.encode()).hexdigest()
+        except Exception:
+            pass
+    return get_remote_address(request)
 
 
 limiter = Limiter(key_func=_rate_limit_key)
-
-conversation_manager = ConversationManager()
 
 
 def _resolve_request_id(request: Request) -> str:
@@ -119,13 +149,18 @@ def _attach_debug_observability(
 # ── Startup / Lifespan ────────────────────────────────────────────
 
 
-async def _cleanup_loop() -> None:
+async def _cleanup_loop(app: FastAPI) -> None:
     """Evict expired conversations every 15 minutes."""
     while True:
         await asyncio.sleep(15 * 60)
-        removed = conversation_manager.cleanup_old_conversations()
-        if removed:
-            logger.info("Cleaned up %d expired conversation(s)", removed)
+        try:
+            removed = await app.state.conversation_repo.cleanup_old_conversations()
+            if removed:
+                logger.info("Cleaned up %d expired conversation(s)", removed)
+        except Exception as exc:
+            # Log and continue — a transient DB error must not permanently kill
+            # this task. The next iteration will retry in 15 minutes.
+            logger.error("Conversation cleanup failed (will retry in 15 min): %s", exc)
 
 
 @asynccontextmanager
@@ -136,24 +171,21 @@ async def lifespan(app: FastAPI):
     a non-zero code and the deployment fails visibly rather than silently
     running without authentication.
     """
-    dev_mode = os.getenv("DEV_MODE", "").lower() == "true"
-    api_key = os.getenv("API_KEY", "")
+    cognito_region = os.getenv("COGNITO_REGION", "")
+    cognito_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+    cognito_client_id = os.getenv("COGNITO_CLIENT_ID", "")
 
-    if not dev_mode and not api_key:
+    if not all([cognito_region, cognito_pool_id, cognito_client_id]):
         raise RuntimeError(
-            "API_KEY environment variable is not set. "
-            "Set API_KEY to a secret value, or set DEV_MODE=true to "
-            "explicitly bypass authentication for local development. "
-            "Generate a key with: openssl rand -hex 32"
+            "Cognito configuration is incomplete. "
+            "COGNITO_REGION, COGNITO_USER_POOL_ID, and COGNITO_CLIENT_ID must all be set."
         )
 
-    if dev_mode:
-        logger.warning("=" * 60)
-        logger.warning("WARNING: DEV_MODE=true — authentication is DISABLED")
-        logger.warning("Never run with DEV_MODE=true in staging or production.")
-        logger.warning("=" * 60)
-    else:
-        logger.info("Authentication enabled. API key configured.")
+    logger.info(
+        "Cognito JWT auth enabled (region=%s, pool=%s)",
+        cognito_region,
+        cognito_pool_id,
+    )
 
     obs_config = load_observability_config(os.environ)
     app.state.observability_config = obs_config
@@ -227,9 +259,38 @@ async def lifespan(app: FastAPI):
         else:
             logger.info("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")
 
+    user_db_url = os.getenv("USER_DB_URL", "")
+    if not user_db_url:
+        raise RuntimeError(
+            "USER_DB_URL is required. "
+            "Set it to the user_data PostgreSQL connection string."
+        )
+
+    _pool_min = int(os.getenv("DB_POOL_MIN_SIZE", "2"))
+    _pool_max = int(os.getenv("DB_POOL_SIZE", "10"))
+    _pool_timeout = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+
+    try:
+        db_pool = await asyncpg.create_pool(
+            user_db_url,
+            min_size=_pool_min,
+            max_size=_pool_max,
+            command_timeout=_pool_timeout,
+        )
+    except Exception as exc:
+        raise RuntimeError("USER_DB_URL is set but connection failed") from exc
+
+    app.state.db_pool = db_pool
+    logger.info(
+        "PostgreSQL pool connected (user_data, min=%d, max=%d, cmd_timeout=%ds)",
+        _pool_min, _pool_max, _pool_timeout,
+    )
+
+    app.state.conversation_repo = PostgresConversationRepository(db_pool)
+    logger.info("Conversation repo: PostgreSQL (persistent)")
     logger.info("LLM Orchestrator v%s starting on port 8080", VERSION)
 
-    _cleanup_task = asyncio.create_task(_cleanup_loop())
+    _cleanup_task = asyncio.create_task(_cleanup_loop(app))
     try:
         yield
     finally:
@@ -239,6 +300,8 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         await app.state.mcp_service.close()
+        await db_pool.close()
+        logger.info("PostgreSQL pool closed")
 
     logger.info("LLM Orchestrator shutting down")
 
@@ -286,7 +349,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
+    allow_headers=["Content-Type", "Authorization", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
     max_age=600,
 )
 
@@ -332,30 +395,86 @@ async def global_exception_handler(_request: Request, exc: Exception) -> JSONRes
     CORS errors when the actual issue is an internal server error.
     """
     logger.exception("Unhandled exception: %s", exc)
-    content: dict = {"error": "Internal server error"}
-    if os.getenv("DEV_MODE", "").lower() == "true":
-        content["debug"] = {
-            "exception_type": type(exc).__name__,
-            "exception_message": str(exc),
-        }
-    return JSONResponse(status_code=500, content=content)
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
-# ── Auth Dependency ───────────────────────────────────────────────
+# ── Dependencies ─────────────────────────────────────────────────
 
 
-async def require_api_key(
-    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-) -> None:
-    """FastAPI dependency that enforces API key authentication.
+def get_db_pool(request: Request):
+    """Return the asyncpg pool from app.state."""
+    return request.app.state.db_pool
 
-    Bypassed entirely when DEV_MODE=true. The alias is required because
-    FastAPI normalizes header names to snake_case by default.
+
+async def _provision_user(pool, cognito_sub: str) -> str:
+    """Resolve or JIT-provision the internal users.id for a Cognito sub.
+
+    Lookup: user_identities(provider='cognito', provider_user_id=sub).
+    sub is the canonical identity key — immutable, never changes.
+
+    First-login concurrency: pg_advisory_xact_lock serializes concurrent
+    first-login requests for the same sub within the transaction. Two
+    simultaneous first-logins both acquire the lock sequentially; the second
+    finds the row inserted by the first and returns immediately. No duplicate
+    users rows, no constraint violations.
+
+    users.email is NULL for Cognito users — access tokens carry no email claim
+    (see auth.py module docstring). Email can be populated via a separate
+    profile update when needed.
     """
-    if os.getenv("DEV_MODE", "").lower() == "true":
-        return
-    expected = os.getenv("API_KEY", "")
-    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    async with pool.acquire() as conn:
+        # Fast path: no transaction for returning users
+        existing = await conn.fetchval(
+            "SELECT user_id FROM user_identities "
+            "WHERE provider = 'cognito' AND provider_user_id = $1",
+            cognito_sub,
+        )
+        if existing is not None:
+            return str(existing)
+
+        async with conn.transaction():
+            # Advisory lock on sub hash — serializes concurrent first-logins
+            # for this sub only. Transaction-scoped: releases on commit/rollback.
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext($1))",
+                f"provision:{cognito_sub}",
+            )
+            # Re-check after acquiring lock
+            existing = await conn.fetchval(
+                "SELECT user_id FROM user_identities "
+                "WHERE provider = 'cognito' AND provider_user_id = $1",
+                cognito_sub,
+            )
+            if existing is not None:
+                return str(existing)
+
+            user_id = await conn.fetchval(
+                "INSERT INTO users DEFAULT VALUES RETURNING id"
+            )
+            await conn.execute(
+                "INSERT INTO user_identities (user_id, provider, provider_user_id) "
+                "VALUES ($1, 'cognito', $2)",
+                user_id, cognito_sub,
+            )
+    return str(user_id)
+
+
+async def get_resolved_user_id(
+    user: UserPrincipal = Depends(get_current_user),
+    db_pool=Depends(get_db_pool),
+) -> str:
+    """Resolve Cognito sub to internal users.id, JIT-provisioning on first login."""
+    return await _provision_user(db_pool, user.sub)
+
+
+def get_conversation_service(
+    request: Request,
+    user_id: str = Depends(get_resolved_user_id),
+) -> ConversationService:
+    """Build a per-request ConversationService bound to the authenticated user."""
+    return ConversationService(
+        repo=request.app.state.conversation_repo,
+        user_id=user_id,
+    )
 
 
 # ── Routes ────────────────────────────────────────────────────────
@@ -393,7 +512,7 @@ async def health_check() -> HealthResponse:
 async def query_endpoint(
     request: Request,
     body: QueryRequest,
-    _: None = Depends(require_api_key),
+    service: ConversationService = Depends(get_conversation_service),
 ) -> QueryResponse | JSONResponse:
     """Submit a query to the AI system (agentic routing via Bedrock tool_use)."""
     obs_config = getattr(
@@ -468,12 +587,14 @@ async def query_endpoint(
             ),
         )
 
-    conv_id = body.conversation_id or conversation_manager.create_conversation()
-    set_conversation_id(conv_id)
-
     try:
-        history = conversation_manager.get_history(conv_id)
-    except ValueError:
+        if body.conversation_id is None:
+            conv_id = await service.create_conversation()
+            history = []
+        else:
+            conv_id = body.conversation_id
+            history = await service.get_history(conv_id)
+    except ConversationNotFoundError:
         _emit_query_completion("error", 404, error_class="ConversationNotFound")
         return JSONResponse(
             status_code=404,
@@ -482,6 +603,7 @@ async def query_endpoint(
                 include_debug_events=include_debug_events,
             ),
         )
+    set_conversation_id(conv_id)
 
     try:
         result = await router.process(body.query, history)
@@ -536,17 +658,23 @@ async def query_endpoint(
             ),
         )
 
-    # Persist the conversation with the new query and response
-    # Note that the request is added only after a successful 
-    # response from the router so we dont save failed queries
+    # Persist the conversation with the new query and response.
+    # Messages are added only after a successful response so failed queries
+    # are not saved. Persistence failures are logged but do not suppress the
+    # already-computed LLM response — the caller still receives a 200.
     result.conversation_id = conv_id
-    conversation_manager.add_message(conv_id, "user", body.query)
-    conversation_manager.add_message(
-        conv_id,
-        "assistant",
-        result.response,
-        sources=[s.model_dump() for s in result.sources],
-    )
+    try:
+        await service.add_message(conv_id, "user", body.query)
+        await service.add_message(
+            conv_id,
+            "assistant",
+            result.response,
+            sources=[s.model_dump() for s in result.sources],
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to persist messages for conversation %s: %s", conv_id, exc
+        )
 
     _emit_query_completion("success", 200)
     if include_debug_events:
@@ -566,21 +694,70 @@ async def query_endpoint(
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("100/minute")
 async def get_conversation(
     request: Request,
     conversation_id: str,
-    _: None = Depends(require_api_key),
+    service: ConversationService = Depends(get_conversation_service),
 ) -> ConversationHistoryResponse:
     """Retrieve conversation history by ID."""
     if not _CONV_ID_RE.match(conversation_id):
-        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected format: conv_<12 hexadecimal characters>")
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected UUID.")
     try:
-        messages = conversation_manager.get_history(conversation_id)
-    except ValueError:
+        messages = await service.get_history(conversation_id)
+    except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return ConversationHistoryResponse(
         conversation_id=conversation_id,
         messages=messages,
         message_count=len(messages),
     )
+
+
+@app.get(
+    "/api/conversations",
+    response_model=ConversationListResponse,
+    tags=["Conversations"],
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+    },
+)
+@limiter.limit("100/minute")
+async def list_conversations(
+    request: Request,
+    service: ConversationService = Depends(get_conversation_service),
+) -> ConversationListResponse:
+    """List all conversations owned by the authenticated user, sorted newest-first."""
+    summaries = await service.list_conversations()
+    return ConversationListResponse(
+        conversations=summaries,
+        count=len(summaries),
+    )
+
+
+@app.delete(
+    "/api/conversation/{conversation_id}",
+    status_code=204,
+    tags=["Conversations"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid conversation_id format"},
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        404: {"model": ErrorResponse, "description": "Conversation not found"},
+        429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
+    },
+)
+@limiter.limit("100/minute")
+async def delete_conversation(
+    request: Request,
+    conversation_id: str,
+    service: ConversationService = Depends(get_conversation_service),
+) -> Response:
+    """Delete a conversation and all its messages. Returns 404 for missing or cross-user conversations."""
+    if not _CONV_ID_RE.match(conversation_id):
+        raise HTTPException(status_code=400, detail="Invalid conversation_id format. Expected UUID.")
+    try:
+        await service.delete_conversation(conversation_id)
+    except ConversationNotFoundError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return Response(status_code=204)
