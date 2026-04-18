@@ -1,10 +1,10 @@
 """Integration tests for GET /api/conversations."""
 
-import asyncio
+import time
 
 from fastapi.testclient import TestClient
 
-from .test_conversation import _seed_conversation
+from .test_conversation import _seed_conversation, _run_with_fresh_pool
 
 _USER_A_SUB = "test-sub-abc123"   # matches conftest 'client' fixture
 _USER_B_SUB = "test-sub-user-b"
@@ -12,25 +12,29 @@ _USER_B_SUB = "test-sub-user-b"
 
 def _create_empty_conversation(app, cognito_sub: str) -> str:
     """Create a conversation with no messages and return its ID."""
-    async def _create():
+    async def _create(pool):
         from main import _provision_user
-        user_id = await _provision_user(app.state.db_pool, cognito_sub)
-        return await app.state.conversation_repo.create_conversation(user_id)
+        from postgres_conversation_repo import PostgresConversationRepository
+        repo = PostgresConversationRepository(pool)
+        user_id = await _provision_user(pool, cognito_sub)
+        return await repo.create_conversation(user_id)
 
-    return asyncio.run(_create())
+    return _run_with_fresh_pool(_create)
 
 
 def _seed_conversation_with_two_messages(app, cognito_sub: str) -> str:
     """Create a conversation with a user + assistant message pair."""
-    async def _create():
+    async def _create(pool):
         from main import _provision_user
-        user_id = await _provision_user(app.state.db_pool, cognito_sub)
-        conv_id = await app.state.conversation_repo.create_conversation(user_id)
-        await app.state.conversation_repo.add_message(conv_id, user_id, "user", "Question")
-        await app.state.conversation_repo.add_message(conv_id, user_id, "assistant", "Answer")
+        from postgres_conversation_repo import PostgresConversationRepository
+        repo = PostgresConversationRepository(pool)
+        user_id = await _provision_user(pool, cognito_sub)
+        conv_id = await repo.create_conversation(user_id)
+        await repo.add_message(conv_id, user_id, "user", "Question")
+        await repo.add_message(conv_id, user_id, "assistant", "Answer")
         return conv_id
 
-    return asyncio.run(_create())
+    return _run_with_fresh_pool(_create)
 
 
 def _seed_and_add_message(app, cognito_sub: str) -> str:
@@ -41,17 +45,18 @@ def _seed_and_add_message(app, cognito_sub: str) -> str:
     A brief sleep before the DB call ensures the clock has advanced past
     any prior conversation's updated_at even on fast hardware.
     """
-    import time
     time.sleep(0.05)
 
-    async def _create():
+    async def _create(pool):
         from main import _provision_user
-        user_id = await _provision_user(app.state.db_pool, cognito_sub)
-        conv_id = await app.state.conversation_repo.create_conversation(user_id)
-        await app.state.conversation_repo.add_message(conv_id, user_id, "user", "Newer question")
+        from postgres_conversation_repo import PostgresConversationRepository
+        repo = PostgresConversationRepository(pool)
+        user_id = await _provision_user(pool, cognito_sub)
+        conv_id = await repo.create_conversation(user_id)
+        await repo.add_message(conv_id, user_id, "user", "Newer question")
         return conv_id
 
-    return asyncio.run(_create())
+    return _run_with_fresh_pool(_create)
 
 
 class TestListConversations:

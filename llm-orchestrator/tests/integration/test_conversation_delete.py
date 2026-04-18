@@ -1,10 +1,8 @@
 """Integration tests for DELETE /api/conversation/{conversation_id}."""
 
-import asyncio
-
 from fastapi.testclient import TestClient
 
-from .test_conversation import _seed_conversation
+from .test_conversation import _seed_conversation, _run_with_fresh_pool
 
 _USER_A_SUB = "test-sub-abc123"   # matches conftest 'client' fixture
 _USER_B_SUB = "test-sub-user-b"
@@ -12,13 +10,13 @@ _USER_B_SUB = "test-sub-user-b"
 
 def _count_messages_for_conv(app, conv_id: str) -> int:
     """Return the number of messages stored for a conversation (queries DB directly)."""
-    async def _q():
-        async with app.state.db_pool.acquire() as conn:
+    async def _q(pool):
+        async with pool.acquire() as conn:
             return await conn.fetchval(
                 "SELECT COUNT(*) FROM messages WHERE conversation_id = $1::uuid",
                 conv_id,
             )
-    return asyncio.run(_q())
+    return _run_with_fresh_pool(_q)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -154,13 +152,19 @@ class TestDeleteConversationOwnership:
 
         conv_id = _seed_conversation(app, _USER_A_SUB, "Survivor")
 
+        # Temporarily override auth to User B using the existing client (avoids
+        # creating a new TestClient, which would restart the lifespan and close
+        # the DB pool that the outer 'client' fixture is using).
+        prior_override = app.dependency_overrides.get(get_current_user)
         user_b = UserPrincipal(sub=_USER_B_SUB)
         app.dependency_overrides[get_current_user] = lambda: user_b
         try:
-            with TestClient(app) as user_b_client:
-                delete_resp = user_b_client.delete(f"/api/conversation/{conv_id}")
+            delete_resp = client.delete(f"/api/conversation/{conv_id}")
         finally:
-            app.dependency_overrides.pop(get_current_user, None)
+            if prior_override is not None:
+                app.dependency_overrides[get_current_user] = prior_override
+            else:
+                app.dependency_overrides.pop(get_current_user, None)
 
         assert delete_resp.status_code == 404
 

@@ -161,20 +161,20 @@ class TestQueryEndpointBehaviour:
 
 class TestQueryEndpointValidation:
 
-    def test_empty_query_returns_400(self, client):
+    def test_empty_query_returns_422(self, client):
         response = client.post("/api/query", json={"query": ""})
-        assert response.status_code == 400
+        assert response.status_code == 422
 
-    def test_missing_query_field_returns_400(self, client):
+    def test_missing_query_field_returns_422(self, client):
         response = client.post("/api/query", json={})
-        assert response.status_code == 400
+        assert response.status_code == 422
 
-    def test_invalid_conversation_id_returns_400(self, client):
+    def test_invalid_conversation_id_returns_422(self, client):
         response = client.post(
             "/api/query",
             json={"query": "Follow up", "conversation_id": "not_a_valid_id"},
         )
-        assert response.status_code == 400
+        assert response.status_code == 422
 
     def test_requires_auth(self, auth_client):
         response = auth_client.post("/api/query", json={"query": "What is diabetes?"})

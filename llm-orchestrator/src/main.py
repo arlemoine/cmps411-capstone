@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -35,6 +35,7 @@ from models import (
     QueryRequest,
     QueryResponse,
     UpdateConversationTitleRequest,
+    format_sse,
 )
 from observability import (
     ObsLogTarget,
@@ -119,6 +120,16 @@ def _rate_limit_key(request: Request) -> str:
 
 
 limiter = Limiter(key_func=_rate_limit_key)
+
+
+def _shared_query_key(request: Request) -> str:
+    """Shared rate-limit key for /api/query and /api/query/stream.
+
+    slowapi partitions buckets by route function name by default, which would
+    give each endpoint its own 20/min window. Prefixing with a fixed namespace
+    collapses both routes into one shared bucket so the combined cap is 20/min.
+    """
+    return f"shared_query:{_rate_limit_key(request)}"
 
 
 def _resolve_request_id(request: Request) -> str:
@@ -350,7 +361,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", _REQUEST_ID_HEADER, _TRACE_ID_HEADER],
+    allow_headers=["Content-Type", "Authorization", _REQUEST_ID_HEADER, _TRACE_ID_HEADER, "Cache-Control"],
     max_age=600,
 )
 
@@ -361,7 +372,6 @@ app.add_middleware(
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """Convert Pydantic's 422 validation errors to 400 to match the API spec."""
     errors = exc.errors()
 
     error_details = [
@@ -373,7 +383,7 @@ async def validation_exception_handler(
     ]
 
     return JSONResponse(
-        status_code=400,
+        status_code=422,
         content={"error": "Validation failed", "details": error_details},
     )
 
@@ -495,21 +505,24 @@ async def health_check() -> HealthResponse:
     )
 
 
+# LEGACY: Not intended for active use. Retained for backward compatibility.
+# Use POST /api/query/stream for all new integrations.
 @app.post(
     "/api/query",
     response_model=QueryResponse,
     response_model_exclude_none=True,
     tags=["Queries"],
     responses={
-        400: {"model": ErrorResponse, "description": "Bad request"},
+        400: {"model": ErrorResponse, "description": "Bad request (e.g. invalid conversation_id format)"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
+        422: {"model": ErrorResponse, "description": "Validation error (e.g. empty or missing query)"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
         500: {"model": QueryErrorResponse, "description": "Internal server error"},
         502: {"model": QueryErrorResponse, "description": "Upstream service error"},
         503: {"model": ErrorResponse, "description": "Service unavailable"},
     },
 )
-@limiter.limit("20/minute")
+@limiter.limit("20/minute", key_func=_shared_query_key)
 async def query_endpoint(
     request: Request,
     body: QueryRequest,
@@ -684,6 +697,176 @@ async def query_endpoint(
     return result
 
 
+@app.post(
+    "/api/query/stream",
+    response_model=None,
+    tags=["Queries"],
+    summary="Submit a query and receive an SSE stream",
+    responses={
+        200: {"description": "SSE stream: tool_start, tool_done, text_delta, sources, done, error"},
+        400: {"model": ErrorResponse, "description": "Bad request (e.g. invalid conversation_id format)"},
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse, "description": "Validation error (e.g. empty or missing query)"},
+        429: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+@limiter.limit("20/minute", key_func=_shared_query_key)
+async def query_stream_endpoint(
+    request: Request,
+    body: QueryRequest,
+    service: ConversationService = Depends(get_conversation_service),
+) -> StreamingResponse | JSONResponse:
+    obs_config = getattr(request.app.state, "observability_config", load_observability_config(os.environ))
+    request_timer = stage_timer_start()
+    emit_event(
+        "orchestrator.query.request.started",
+        fields={"stage": "query.request", "endpoint": "/api/query/stream", "status": "started"},
+        config=obs_config,
+    )
+
+    def _emit_query_completion(status: str, status_code: int, error_class: str | None = None) -> None:
+        elapsed_ms = stage_timer_elapsed_ms(request_timer)
+        event_fields = {
+            "stage": "query.request",
+            "endpoint": "/api/query/stream",
+            "status": status,
+            "status_code": status_code,
+            "duration_ms": round(elapsed_ms, 3),
+        }
+        metric_dimensions: dict = {
+            "stage": "query.request",
+            "endpoint": "/api/query/stream",
+            "status": status,
+        }
+        if error_class:
+            event_fields["error_class"] = error_class
+            metric_dimensions["error_class"] = (
+                error_class if error_class in _KNOWN_QUERY_ERROR_CLASSES
+                else _UNHANDLED_EXCEPTION_DIMENSION
+            )
+        emit_event(
+            "orchestrator.query.request.completed",
+            fields=event_fields,
+            level="error" if status == "error" else "info",
+            config=obs_config,
+        )
+        emit_metric(
+            "orchestrator.query.duration_ms",
+            elapsed_ms,
+            unit="Milliseconds",
+            dimensions=metric_dimensions,
+            config=obs_config,
+        )
+
+    # ── Pre-stream: failures return normal HTTP responses ──────────
+
+    router = getattr(request.app.state, "query_router", None)
+    if router is None:
+        _emit_query_completion("error", 503, "ServiceUnavailable")
+        return JSONResponse(status_code=503, content={"error": "Query service is not configured"})
+
+    try:
+        if body.conversation_id is None:
+            conv_id = await service.create_conversation()
+            history: list[dict] = []
+        else:
+            conv_id = body.conversation_id
+            history = await service.get_history(conv_id)
+    except ConversationNotFoundError:
+        _emit_query_completion("error", 404, "ConversationNotFound")
+        return JSONResponse(status_code=404, content={"error": "Conversation not found"})
+
+    set_conversation_id(conv_id)
+
+    # ── Streaming generator ────────────────────────────────────────
+
+    async def event_generator():
+        # D1: accumulate all text_delta chunks — what the user sees is what gets persisted
+        full_text = ""
+        current_sources: list[dict] = []
+        message_saved = False
+
+        try:
+            async for event_type, data in router.process_stream(body.query, history):
+                if event_type == "text_delta":
+                    full_text += data["text"]
+                if event_type == "sources":
+                    current_sources = data["sources"]
+                yield format_sse(event_type, data)
+
+            # Persist both messages only after a successful stream — mirrors the
+            # non-streaming endpoint's pattern so a failed stream never leaves a
+            # dangling user message with no assistant response.
+            try:
+                await service.add_message(conv_id, "user", body.query)
+                if full_text.strip():
+                    await service.add_message(conv_id, "assistant", full_text, sources=current_sources)
+                    message_saved = True
+                else:
+                    logger.warning(
+                        "Stream for %s produced empty response — assistant message not persisted",
+                        conv_id,
+                    )
+            except Exception as exc:
+                logger.error("Failed to persist messages for %s: %s", conv_id, exc)
+
+            yield format_sse("done", {"conversation_id": conv_id, "message_saved": message_saved})
+            _emit_query_completion("success", 200)
+
+        except BedrockServiceError:
+            logger.error("Bedrock error during stream for %s", conv_id)
+            yield format_sse("error", {
+                "error": "Upstream AI service error",
+                "error_class": "BedrockServiceError",
+                "conversation_id": conv_id,
+            })
+            _emit_query_completion("error", 502, "BedrockServiceError")
+        except MCPServiceError as exc:
+            logger.error("MCP error during stream for %s: %s", conv_id, exc)
+            yield format_sse("error", {
+                "error": "Patient data service error",
+                "error_class": "MCPServiceError",
+                "conversation_id": conv_id,
+            })
+            _emit_query_completion("error", 502, "MCPServiceError")
+        except RAGServiceError as exc:
+            logger.error("RAG error during stream for %s: %s", conv_id, exc)
+            yield format_sse("error", {
+                "error": "Document search service error",
+                "error_class": "RAGServiceError",
+                "conversation_id": conv_id,
+            })
+            _emit_query_completion("error", 502, "RAGServiceError")
+        except QueryRouterError as exc:
+            logger.error("Router error during stream for %s: %s", conv_id, exc)
+            yield format_sse("error", {
+                "error": "Query routing failed",
+                "error_class": "QueryRouterError",
+                "conversation_id": conv_id,
+            })
+            _emit_query_completion("error", 502, "QueryRouterError")
+        except Exception as exc:
+            logger.exception("Unexpected stream error for %s", conv_id)
+            yield format_sse("error", {
+                "error": "Internal server error",
+                "error_class": "InternalError",
+                "conversation_id": conv_id,
+            })
+            _emit_query_completion("error", 500, type(exc).__name__)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            # X-Request-ID is set by observability_request_context_middleware
+        },
+    )
+
+
 @app.get(
     "/api/conversation/{conversation_id}",
     response_model=ConversationHistoryResponse,
@@ -742,9 +925,10 @@ async def list_conversations(
     status_code=204,
     tags=["Conversations"],
     responses={
-        400: {"model": ErrorResponse, "description": "Invalid conversation_id format or title"},
+        400: {"model": ErrorResponse, "description": "Invalid conversation_id format"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
         404: {"model": ErrorResponse, "description": "Conversation not found"},
+        422: {"model": ErrorResponse, "description": "Validation error (e.g. empty or too-long title)"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
     },
 )

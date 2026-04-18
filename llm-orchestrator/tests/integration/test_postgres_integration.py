@@ -33,9 +33,15 @@ pytestmark = pytest.mark.skipif(
 _TEST_SUB_PREFIX = "test-integ-"
 
 
-@pytest_asyncio.fixture(scope="module")
+@pytest_asyncio.fixture
 async def pool():
-    """Module-scoped asyncpg pool for integration tests."""
+    """Function-scoped asyncpg pool for integration tests.
+
+    Function scope ensures the pool is created on the same event loop as the
+    test that uses it, avoiding the "attached to a different loop" error that
+    occurs when a module-scoped pool is shared across pytest-asyncio's
+    per-function event loops (asyncio_mode = auto).
+    """
     import asyncpg
     p = await asyncpg.create_pool(os.environ["USER_DB_URL"])
     yield p

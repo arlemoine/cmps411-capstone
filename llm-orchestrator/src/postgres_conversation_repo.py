@@ -27,7 +27,10 @@ class PostgresConversationRepository:
 
     def __init__(self, pool) -> None:
         self._pool = pool
-        self._retention_days = int(os.getenv("CONV_RETENTION_DAYS", "30"))
+        retention_days = int(os.getenv("CONV_RETENTION_DAYS", "30"))
+        if retention_days <= 0:
+            raise ValueError(f"CONV_RETENTION_DAYS must be a positive integer, got {retention_days}")
+        self._retention_days = retention_days
 
     async def create_conversation(self, user_id: str) -> str:
         async with self._pool.acquire() as conn:
@@ -148,11 +151,6 @@ class PostgresConversationRepository:
 
         Returns True if updated, False if not found or not owned (non-enumerating).
         """
-        if not title.strip():
-            raise ValueError("Title cannot be empty")
-        if len(title) > 200:
-            raise ValueError("Title exceeds maximum length of 200 characters")
-
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 "UPDATE conversations SET title = $1 WHERE id = $2::uuid AND user_id = $3::uuid RETURNING id",
@@ -194,10 +192,10 @@ class PostgresConversationRepository:
 def _row_to_message(row) -> dict:
     msg = {"role": row["role"], "content": row["content"]}
     if row["sources"] is not None:
-        # asyncpg should auto-deserialize JSONB, but handle string fallback
         sources = row["sources"]
+        # asyncpg may return JSONB as a string or a Python object depending on
+        # whether a custom type codec is registered on the pool. Normalize both.
         if isinstance(sources, str):
-            msg["sources"] = json.loads(sources)
-        else:
-            msg["sources"] = sources
+            sources = json.loads(sources)
+        msg["sources"] = sources
     return msg

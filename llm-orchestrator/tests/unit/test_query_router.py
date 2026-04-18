@@ -16,10 +16,24 @@ from services.query_router import QueryRouter, QueryRouterError
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def make_mock_bedrock(results: list[ConverseResult]) -> AsyncMock:
-    """Return a mock BedrockService whose converse() returns results in sequence."""
-    mock = AsyncMock()
-    mock.converse = AsyncMock(side_effect=results)
+def make_mock_bedrock(results: list[ConverseResult]) -> MagicMock:
+    """Return a mock BedrockService whose converse_streaming() returns results in sequence.
+
+    Calls are recorded in mock.converse_streaming_calls as (system, messages, tool_config)
+    tuples so tests can inspect the messages passed on each invocation.
+    For backward compatibility with tests that used mock.converse.call_args_list,
+    mock.converse is also a MagicMock whose call_args_list mirrors the streaming calls.
+    """
+    mock = MagicMock()
+    result_iter = iter(results)
+
+    async def _converse_streaming(
+        system, messages, tool_config=None, on_text_delta=None, on_tool_block_start=None
+    ):
+        mock.converse(system, messages, tool_config)  # mirror call for call_args_list inspection
+        return next(result_iter)
+
+    mock.converse_streaming = _converse_streaming
     return mock
 
 
@@ -31,6 +45,7 @@ def make_mock_rag(
     if chunks is None:
         chunks = [{"text": "Clinical info about diabetes", "uri": "s3://bucket/doc.pdf"}]
     mock = MagicMock()
+    mock.tool_spec = {"toolSpec": {"name": "search_clinical_documents", "description": "...", "inputSchema": {"json": {}}}}
     mock.retrieve = AsyncMock(return_value=chunks)
     mock.format_tool_result = MagicMock(return_value=tool_result_text)
     mock.build_sources = MagicMock(return_value=[

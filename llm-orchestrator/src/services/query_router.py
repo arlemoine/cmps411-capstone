@@ -8,6 +8,7 @@ produces a final response.
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, Callable
 
 from models import ConverseResult, QueryResponse, Source, ToolRequest
 from observability import (
@@ -151,21 +152,33 @@ class QueryRouter:
             config=self._obs_config,
         )
 
+    # LEGACY: Not intended for active use. Retained for backward compatibility
+    # with POST /api/query (non-streaming endpoint). Use process_stream() for
+    # all new integrations.
     async def process(self, query: str, history: list[dict]) -> QueryResponse:
-        """Route a query through the agentic tool_use loop.
+        """Route a query through the agentic tool_use loop (legacy blocking path).
 
-        Args:
-            query: The user's current question.
-            history: Prior conversation messages as [{role, content, ...}, ...].
+        Delegates to _run_agentic_loop() with no event callback.
+        """
+        text, sources = await self._run_agentic_loop(query, history, on_event=None)
+        return QueryResponse(conversation_id="", response=text, sources=sources)
 
-        Returns:
-            A QueryResponse with the generated response text and all sources
-            (RAG citations first, then MCP sources appended with sequential numbers).
+    async def _run_agentic_loop(
+        self,
+        query: str,
+        history: list[dict],
+        on_event: Callable[[str, dict], None] | None = None,
+    ) -> tuple[str, list[Source]]:
+        """Canonical agentic tool_use loop.
 
-        Raises:
-            QueryRouterError: If Claude never produces end_turn within MAX_ITERATIONS.
-            BedrockServiceError: If the Bedrock API call fails.
-            MCPServiceError: If an MCP tool call fails (propagated to caller for 502).
+        on_event(event_type, data): sync callback for all events
+            (tool_start, tool_done, text_delta, sources).
+            If None, events are silently dropped (legacy path).
+
+        text_delta carries all streamed text including preamble (D1).
+        event_generator() in main.py accumulates text_delta chunks for persistence.
+
+        Returns (final_text, sources).
         """
         messages: list[dict] = list(history) + [{"role": "user", "content": [{"text": query}]}]
         tool_config = {"tools": [self._rag.tool_spec] + self._mcp.tool_definitions}
@@ -184,8 +197,25 @@ class QueryRouter:
             for iteration in range(self.MAX_ITERATIONS):
                 iteration_count = iteration + 1
                 current_stage = "query_router.bedrock_converse"
-                result: ConverseResult = await self._bedrock.converse(
-                    _SYSTEM_PROMPT, messages, tool_config
+
+                def _on_text_delta(chunk: str, _iter: int = iteration_count) -> None:
+                    if on_event:
+                        on_event("text_delta", {"text": chunk})
+
+                def _on_tool_block_start(
+                    tool_use_id: str, name: str, _iter: int = iteration_count
+                ) -> None:
+                    if on_event:
+                        on_event("tool_start", {
+                            "tool": name,
+                            "tool_use_id": tool_use_id,
+                            "iteration": _iter,
+                        })
+
+                result: ConverseResult = await self._bedrock.converse_streaming(
+                    _SYSTEM_PROMPT, messages, tool_config,
+                    on_text_delta=_on_text_delta,
+                    on_tool_block_start=_on_tool_block_start,
                 )
                 last_stop_reason = result.stop_reason
 
@@ -201,11 +231,9 @@ class QueryRouter:
                         mcp_call_count=mcp_call_count,
                         stop_reason=last_stop_reason,
                     )
-                    return QueryResponse(
-                        conversation_id="",
-                        response=result.text,
-                        sources=sources,
-                    )
+                    if on_event:
+                        on_event("sources", {"sources": [s.model_dump() for s in sources]})
+                    return result.text, sources
 
                 # Append Claude's full raw_message to preserve conversation context
                 messages.append(result.raw_message)
@@ -220,19 +248,23 @@ class QueryRouter:
                     tool_names,
                 )
 
-                # Dispatch all tool calls in parallel; asyncio.gather preserves input order.
-                # return_exceptions=True prevents one failure from cancelling sibling tasks.
                 current_stage = "query_router.dispatch"
                 dispatch_start = stage_timer_start()
-                dispatch_results = await asyncio.gather(
-                    *[self._dispatch(tr) for tr in result.tool_requests],
+
+                async def _timed_dispatch(tr: ToolRequest) -> tuple[dict, float]:
+                    t = stage_timer_start()
+                    r = await self._dispatch(tr)
+                    return r, stage_timer_elapsed_ms(t)
+
+                dispatch_results_timed = await asyncio.gather(
+                    *[_timed_dispatch(tr) for tr in result.tool_requests],
                     return_exceptions=True,
                 )
                 dispatch_duration_ms = stage_timer_elapsed_ms(dispatch_start)
 
                 # If any dispatch raised, emit detail and re-raise the first exception
-                for r in dispatch_results:
-                    if isinstance(r, Exception):
+                for item in dispatch_results_timed:
+                    if isinstance(item, Exception):
                         emit_event(
                             "orchestrator.query.router.iteration.dispatch.error",
                             fields={
@@ -242,13 +274,13 @@ class QueryRouter:
                                 "dispatch_duration_ms": round(dispatch_duration_ms, 3),
                                 "tool_count": len(result.tool_requests),
                                 "tool_names": tool_names,
-                                "error_class": type(r).__name__,
+                                "error_class": type(item).__name__,
                             },
                             level="error",
                             config=self._obs_config,
                         )
-                        logger.error("Tool dispatch failed during gather: %s", r)
-                        raise r
+                        logger.error("Tool dispatch failed during gather: %s", item)
+                        raise item
 
                 if dispatch_duration_ms >= self.SLOW_DISPATCH_THRESHOLD_MS:
                     emit_event(
@@ -265,8 +297,15 @@ class QueryRouter:
                         config=self._obs_config,
                     )
 
-                # Collect source data from dispatch_results in guaranteed order
-                for r in dispatch_results:
+                # Emit tool_done per tool and collect source data
+                for tr, (r, elapsed) in zip(result.tool_requests, dispatch_results_timed):
+                    if on_event:
+                        on_event("tool_done", {
+                            "tool": tr.name,
+                            "tool_use_id": tr.tool_use_id,
+                            "elapsed_ms": round(elapsed, 1),
+                            "iteration": iteration_count,
+                        })
                     if "rag_chunks" in r:
                         rag_call_count += 1
                         rag_chunks_by_call.append(r["rag_chunks"])
@@ -276,7 +315,7 @@ class QueryRouter:
 
                 # All tool results go into a single user message (Bedrock requirement)
                 tool_result_content = []
-                for r in dispatch_results:
+                for r, _ in dispatch_results_timed:
                     if "text" in r:
                         content_block = [{"text": r["text"]}]
                     else:
@@ -308,6 +347,51 @@ class QueryRouter:
                 error_stage=current_stage,
             )
             raise
+
+    async def process_stream(
+        self,
+        query: str,
+        history: list[dict],
+    ) -> AsyncGenerator[tuple[str, dict], None]:
+        """Streaming entry point. Yields (event_type, data_dict) tuples.
+
+        Emits: tool_start, tool_done, text_delta, sources.
+        Caller (main.py) emits 'done' after persistence.
+        Exceptions propagate out of the generator.
+        """
+        queue: asyncio.Queue[tuple[str, dict] | None | Exception] = asyncio.Queue()
+
+        def on_event(event_type: str, data: dict) -> None:
+            queue.put_nowait((event_type, data))
+
+        async def _run() -> None:
+            try:
+                await self._run_agentic_loop(query, history, on_event=on_event)
+            except Exception as exc:
+                queue.put_nowait(exc)
+                return
+            queue.put_nowait(None)  # sentinel: completed normally
+
+        task = asyncio.create_task(_run())
+
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    await task
+                    raise item
+                yield item
+        except GeneratorExit:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            raise
+
+        await task  # surface any unexpected task exception
 
     async def _dispatch(self, tr: ToolRequest) -> dict:
         """Dispatch a single tool call and return a result dict.
