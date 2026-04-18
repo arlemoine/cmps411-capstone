@@ -79,7 +79,32 @@ resource "aws_lb_target_group" "chat_ui" {
   }
 }
 
-# ALB Listener - routes traffic to Chat UI
+# Target Group for Orchestrator
+resource "aws_lb_target_group" "orchestrator" {
+  name        = "${var.project_name}-${var.environment}-orch-tg"
+  port        = 8080
+  protocol    = "HTTP"
+  vpc_id      = data.aws_vpc.group_vpc.id
+  target_type = "ip"
+
+  health_check {
+    enabled             = true
+    path                = "/health"
+    port                = "traffic-port"
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+    timeout             = 5
+    interval            = 30
+    matcher             = "200"
+  }
+
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-orchestrator-tg"
+    Environment = var.environment
+  }
+}
+
+# ALB Listener - HTTP redirects to HTTPS
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = "80"
@@ -91,6 +116,37 @@ resource "aws_lb_listener" "http" {
       port        = "443"
       protocol    = "HTTPS"
       status_code = "HTTP_301"
+    }
+  }
+}
+
+# ALB Listener - HTTPS with certificate
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.main.arn
+  port              = "443"
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = "arn:aws:acm:us-east-1:387197481800:certificate/e3706d7c-dc53-42d4-ac29-86c35d6dc7dd"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.chat_ui.arn
+  }
+}
+
+# Listener Rule - Route /api/* to Orchestrator
+resource "aws_lb_listener_rule" "api_routes" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 100
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.orchestrator.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/*"]
     }
   }
 }

@@ -55,6 +55,21 @@ stages:
           -backend-config="region=$(AWS_REGION)"
         echo "##[endgroup]"
 
+        echo "##[group]Import Existing Resources (if not already imported)"
+        # Import existing HTTPS listener if not in state
+        if ! terraform state show aws_lb_listener.https &> /dev/null; then
+          echo "Importing HTTPS listener..."
+          terraform import \
+            -var="db_password=$(DB_PASSWORD)" \
+            -var="db_username=$(DB_USERNAME)" \
+            -var="aws_region=$(AWS_REGION)" \
+            aws_lb_listener.https \
+            arn:aws:elasticloadbalancing:us-east-1:387197481800:listener/app/healthcare-ai-dev-alb/ba113471cf7c2313/a65452f553cea365
+        else
+          echo "HTTPS listener already in state, skipping import"
+        fi
+        echo "##[endgroup]"
+
         echo "##[group]Terraform Plan"
         terraform plan -out=tfplan \
           -var="db_password=$(DB_PASSWORD)" \
@@ -90,7 +105,11 @@ stages:
 
     - script: |
         echo "##[group]Build Chat UI Image"
-        docker build -t $(ECR_CHAT_UI):$(Build.BuildId) -t $(ECR_CHAT_UI):latest chat-ui/
+        docker build -f chat-ui/Dockerfile.prod \
+          --build-arg VITE_API_BASE_URL=https://medai.selucapstone.com \
+          -t $(ECR_CHAT_UI):$(Build.BuildId) \
+          -t $(ECR_CHAT_UI):latest \
+          chat-ui/
         echo "##[endgroup]"
       displayName: 'Build Docker Image'
 
