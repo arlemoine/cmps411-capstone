@@ -66,6 +66,7 @@ resource "aws_iam_policy" "orchestrator_bedrock_policy" {
         Effect = "Allow"
         Action = [
           "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream",
           "bedrock:RetrieveAndGenerate",
           "bedrock:Retrieve",
           "bedrock:ListFoundationModels",

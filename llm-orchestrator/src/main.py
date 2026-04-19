@@ -224,13 +224,13 @@ async def lifespan(app: FastAPI):
         value_lower = value.lower()
         return any(pattern in value_lower for pattern in _PLACEHOLDER_PATTERNS)
 
-    # Validate that all required AWS credentials are present and not placeholders
+    # Validate that Bedrock config is present and not placeholders.
+    # AWS credentials are NOT checked here — on ECS/Fargate the task role provides
+    # credentials via IMDS; explicit key/secret env vars are absent by design.
     aws_configured = (
         bedrock_model_id
         and bedrock_kb_id
         and not _is_placeholder(bedrock_kb_id)
-        and not _is_placeholder(aws_access_key)
-        and not _is_placeholder(aws_secret_key)
     )
 
     mcp_server_url = os.getenv("MCP_SERVER_URL", "http://mcp-server:8000")
@@ -621,8 +621,8 @@ async def query_endpoint(
 
     try:
         result = await router.process(body.query, history)
-    except BedrockServiceError:
-        logger.error("Bedrock upstream error for conversation %s", conv_id)
+    except BedrockServiceError as exc:
+        logger.error("Bedrock upstream error for conversation %s: %s", conv_id, exc)
         _emit_query_completion("error", 502, error_class="BedrockServiceError")
         return JSONResponse(
             status_code=502,
@@ -815,8 +815,8 @@ async def query_stream_endpoint(
             yield format_sse("done", {"conversation_id": conv_id, "message_saved": message_saved})
             _emit_query_completion("success", 200)
 
-        except BedrockServiceError:
-            logger.error("Bedrock error during stream for %s", conv_id)
+        except BedrockServiceError as exc:
+            logger.error("Bedrock error during stream for %s: %s", conv_id, exc)
             yield format_sse("error", {
                 "error": "Upstream AI service error",
                 "error_class": "BedrockServiceError",

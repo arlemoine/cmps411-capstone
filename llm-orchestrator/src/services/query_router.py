@@ -335,6 +335,7 @@ class QueryRouter:
                 f"Last stop_reason: {last_stop_reason}"
             )
         except Exception as exc:
+            logger.error("Query router error at stage %s: %s: %s", current_stage, type(exc).__name__, exc)
             self._emit_router_summary(
                 status="error",
                 router_start=router_start,

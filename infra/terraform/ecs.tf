@@ -171,7 +171,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
         },
         {
           name  = "USER_DB_URL"
-          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/user_data"
+          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/user_data?sslmode=require"
         },
         {
           name  = "COGNITO_REGION"
