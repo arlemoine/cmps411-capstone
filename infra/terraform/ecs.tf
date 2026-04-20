@@ -103,6 +103,7 @@ resource "aws_ecs_task_definition" "mcp_server" {
   cpu                      = var.container_cpu
   memory                   = var.container_memory
   execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
+  task_role_arn            = aws_iam_role.mcp_task_role.arn
 
   container_definitions = jsonencode([
     {
@@ -120,7 +121,7 @@ resource "aws_ecs_task_definition" "mcp_server" {
       environment = [
         {
           name  = "DATABASE_URL"
-          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/patient_data"
+          value = "postgresql+asyncpg://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/patient_data?ssl=require"
         }
       ]
 
@@ -171,7 +172,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
         },
         {
           name  = "USER_DB_URL"
-          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/user_data"
+          value = "postgresql://${var.db_username}:${var.db_password}@${aws_db_instance.main.endpoint}/user_data?sslmode=require"
         },
         {
           name  = "COGNITO_REGION"
