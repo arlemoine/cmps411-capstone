@@ -84,3 +84,30 @@ resource "aws_iam_role_policy_attachment" "orchestrator_bedrock_policy_attachmen
   role       = aws_iam_role.orchestrator_task_role.name
   policy_arn = aws_iam_policy.orchestrator_bedrock_policy.arn
 }
+
+# ---------------------------------
+# IAM Role for MCP Server Task
+# ---------------------------------
+
+resource "aws_iam_role" "mcp_task_role" {
+  name = "${var.project_name}-${var.environment}-mcp-task-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "ecs-tasks.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-mcp-task-role"
+    Environment = var.environment
+  }
+}
+

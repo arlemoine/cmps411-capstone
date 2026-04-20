@@ -211,8 +211,6 @@ async def lifespan(app: FastAPI):
     aws_region = os.getenv("AWS_REGION", "us-east-1")
     bedrock_model_id = os.getenv("BEDROCK_MODEL_ID", "")
     bedrock_kb_id = os.getenv("BEDROCK_KB_ID", "")
-    aws_access_key = os.getenv("AWS_ACCESS_KEY_ID", "")
-    aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY", "")
 
     # Define placeholder patterns that indicate unconfigured credentials
     _PLACEHOLDER_PATTERNS = ["your_", "placeholder", "changeme", "example"]
@@ -264,9 +262,10 @@ async def lifespan(app: FastAPI):
         app.state.query_router = None
         if bedrock_model_id or bedrock_kb_id:
             logger.warning(
-                "AWS credentials appear to be placeholder values — query endpoint unavailable. "
-                "Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and BEDROCK_KB_ID to real values, "
-                "or leave BEDROCK_MODEL_ID and BEDROCK_KB_ID empty to skip RAG initialization."
+                "Bedrock configuration appears incomplete or contains placeholder values — "
+                "query endpoint unavailable. "
+                "Set BEDROCK_MODEL_ID and BEDROCK_KB_ID to real values. "
+                "AWS credentials are provided automatically by the ECS task role on Fargate."
             )
         else:
             logger.info("BEDROCK_MODEL_ID or BEDROCK_KB_ID not set — query endpoint unavailable")

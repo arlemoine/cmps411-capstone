@@ -52,6 +52,14 @@ resource "aws_security_group" "ecs" {
     description     = "Allow traffic from ALB"
   }
 
+  ingress {
+    from_port   = 0
+    to_port     = 65535
+    protocol    = "tcp"
+    self        = true
+    description = "Allow inter-container traffic within ECS tasks"
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
