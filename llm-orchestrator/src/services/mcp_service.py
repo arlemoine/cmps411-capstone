@@ -63,6 +63,29 @@ _TOOL_REGISTRY = [
     {
         "spec": {
             "toolSpec": {
+                "name": "search_patients",
+                "description": (
+                    "Search for patients by name or MRN. "
+                    "Returns basic demographics for matching patients."
+                ),
+                "inputSchema": {
+                    "json": {
+                        "type": "object",
+                        "properties": {
+                            "q": {"type": "string", "description": "Search query — partial first name, last name, or MRN"},
+                            "limit": {"type": "integer", "description": "Max results, default 20, max 50"},
+                        },
+                        "required": ["q"],
+                    }
+                },
+            }
+        },
+        "endpoint_template": "/tools/search_patients",
+        "path_params": [],
+    },
+    {
+        "spec": {
+            "toolSpec": {
                 "name": "get_all_patients",
                 "description": "Get a full list of all patients ordered by name.",
                 "inputSchema": {

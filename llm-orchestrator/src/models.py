@@ -42,6 +42,7 @@ class Source(BaseModel):
     citation: str = Field(..., pattern=r"^\[\d+\]$", examples=["[1]"])
     type: Literal["rag", "mcp"]
     title: str
+    description: str = ""
     url: str = ""
     metadata: dict = Field(default_factory=dict)
 
@@ -80,6 +81,21 @@ class ConversationHistoryResponse(BaseModel):
     conversation_id: str
     messages: List[Message]
     message_count: int
+
+
+class PatientSearchResult(BaseModel):
+    """A single patient result from a search."""
+
+    id: str
+    mrn: str
+    first_name: str
+    last_name: str
+    date_of_birth: str
+    age: int
+    gender: str | None = None
+    phone: str | None = None
+    address_city: str | None = None
+    address_state: str | None = None
 
 
 class ConversationSummary(BaseModel):

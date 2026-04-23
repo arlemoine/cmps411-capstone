@@ -467,7 +467,12 @@ class QueryRouter:
                     citation=f"[{mcp_start + i}]",
                     type="mcp",
                     title=tool_name,
-                    metadata={"input": tool_input, "record_count": record_count},
+                    description=f"Tool: {tool_name}",
+                    metadata={
+                        "input": tool_input,
+                        "output": result,
+                        "record_count": record_count,
+                    },
                 )
             )
 

@@ -55,6 +55,19 @@ export interface ConversationHistoryResponse {
   messages: ConversationMessage[];
   message_count: number;
 }
+
+export interface PatientSearchResult {
+  id: string;
+  mrn: string;
+  first_name: string;
+  last_name: string;
+  date_of_birth: string;
+  age: number;
+  gender: string | null;
+  phone: string | null;
+  address_city: string | null;
+  address_state: string | null;
+}
 // ── Configuration ─────────────────────────────────────────────────
 
 const BASE_URL =
@@ -364,4 +377,29 @@ export async function updateConversationTitle(conversationId: string, title: str
   } catch (error) {
     throw error;
   }
+}
+
+/**
+ * Search patients by name or MRN
+ * @param query - The search query (name or MRN)
+ * @returns Array of matching patients
+ * @throws Error if request fails
+ */
+export async function searchPatients(query: string): Promise<PatientSearchResult[]> {
+  const token = await getAccessToken();
+
+  const response = await fetch(`${BASE_URL}/api/patients/search?q=${encodeURIComponent(query)}&limit=20`, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${token}`
+    },
+    mode: 'cors',
+    credentials: 'same-origin',
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to search patients');
+  }
+
+  return response.json();
 }

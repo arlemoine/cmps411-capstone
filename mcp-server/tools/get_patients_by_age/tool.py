@@ -122,6 +122,53 @@ async def get_patients_by_age(
     return response
 
 
+@router.get("/search_patients", response_model=List[PatientBasicInfo])
+async def search_patients(
+    q: str = Query(..., min_length=1, description="Search query (name or MRN)"),
+    limit: int = Query(20, le=50, description="Maximum results (max 50)"),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Search patients by name or MRN (partial match).
+
+    Parameters:
+    - q: Search query (first name, last name, or MRN)
+    - limit: Maximum number of results (default 20, max 50)
+
+    Examples:
+    - `/tools/search_patients?q=john` - Search by name
+    - `/tools/search_patients?q=MRN-123` - Search by MRN
+    """
+    query = (
+        select(Patient)
+        .where(
+            Patient.first_name.ilike(f"%{q}%")
+            | Patient.last_name.ilike(f"%{q}%")
+            | Patient.mrn.ilike(f"%{q}%")
+        )
+        .order_by(Patient.last_name, Patient.first_name)
+        .limit(limit)
+    )
+
+    result = await db.execute(query)
+    patients = result.scalars().all()
+
+    log_phi_access(
+        user_id="system",
+        action="search_patients",
+        resource="patients",
+        success=True
+    )
+
+    response = []
+    for patient in patients:
+        patient_dict = to_dict(patient)
+        patient_dict['age'] = calculate_age(patient.date_of_birth)
+        response.append(PatientBasicInfo(**patient_dict))
+
+    return response
+
+
 @router.get("/get_all_patients", response_model=List[PatientBasicInfo])
 async def get_all_patients(
     limit: int = Query(50, le=200, description="Maximum results (max 200)"),

@@ -31,6 +31,7 @@ from models import (
     ConversationNotFoundError,
     ErrorResponse,
     HealthResponse,
+    PatientSearchResult,
     QueryErrorResponse,
     QueryRequest,
     QueryResponse,
@@ -58,6 +59,7 @@ from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
 from services.rag_service import RAGService, RAGServiceError
+from models import PatientSearchResult
 
 # ── Constants ─────────────────────────────────────────────────────
 
@@ -281,15 +283,26 @@ async def lifespan(app: FastAPI):
     _pool_max = int(os.getenv("DB_POOL_SIZE", "10"))
     _pool_timeout = int(os.getenv("DB_POOL_TIMEOUT", "30"))
 
-    try:
-        db_pool = await asyncpg.create_pool(
-            user_db_url,
-            min_size=_pool_min,
-            max_size=_pool_max,
-            command_timeout=_pool_timeout,
-        )
-    except Exception as exc:
-        raise RuntimeError("USER_DB_URL is set but connection failed") from exc
+    _db_retries = int(os.getenv("DB_CONNECT_RETRIES", "5"))
+    _db_retry_delay = int(os.getenv("DB_CONNECT_RETRY_DELAY", "3"))
+    db_pool = None
+    for attempt in range(1, _db_retries + 1):
+        try:
+            db_pool = await asyncpg.create_pool(
+                user_db_url,
+                min_size=_pool_min,
+                max_size=_pool_max,
+                command_timeout=_pool_timeout,
+            )
+            break
+        except Exception as exc:
+            logger.warning(
+                "DB connection attempt %d/%d failed: %s",
+                attempt, _db_retries, exc,
+            )
+            if attempt == _db_retries:
+                raise RuntimeError("USER_DB_URL is set but connection failed") from exc
+            await asyncio.sleep(_db_retry_delay)
 
     app.state.db_pool = db_pool
     logger.info(
@@ -948,6 +961,36 @@ async def update_conversation(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return Response(status_code=204)
+
+
+@app.get(
+    "/api/patients/search",
+    response_model=list[PatientSearchResult],
+    tags=["Patients"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Missing or empty search query"},
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        502: {"model": ErrorResponse, "description": "Patient data service error"},
+    },
+)
+async def search_patients(
+    request: Request,
+    q: str = "",
+    limit: int = 20,
+    _user: UserPrincipal = Depends(get_current_user),
+) -> list[PatientSearchResult] | JSONResponse:
+    """Search patients by name or MRN. Proxies to the MCP server."""
+    if not q.strip():
+        return JSONResponse(status_code=400, content={"error": "Search query is required"})
+
+    mcp_svc: MCPService = request.app.state.mcp_service
+    try:
+        result = await mcp_svc.call_tool("search_patients", {"q": q, "limit": min(limit, 50)})
+    except MCPServiceError as exc:
+        logger.error("Patient search via MCP failed: %s", exc)
+        return JSONResponse(status_code=502, content={"error": "Patient data service error"})
+
+    return [PatientSearchResult(**item) for item in result]
 
 
 @app.delete(
