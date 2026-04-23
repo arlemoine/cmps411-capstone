@@ -18,6 +18,14 @@ from services.rag_service import RAGServiceError
 # ── Fixtures ──────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Reset the in-memory rate limiter before each test so tests are independent."""
+    from main import limiter
+    limiter._storage.reset()
+    yield
+
+
 @pytest.fixture
 def mock_streaming_router():
     """A QueryRouter mock whose process_stream() yields a simple SSE sequence."""
@@ -273,6 +281,142 @@ class TestStreamAuth:
             headers={"Authorization": "Bearer invalid-token"},
         )
         assert response.status_code == 401
+
+
+class TestStreamTitleEvent:
+    """Tests for the title SSE event emitted on the first exchange."""
+
+    def _swap_title_svc(self, title_svc):
+        """Context manager that swaps app.state.title_service and restores it."""
+        from main import app
+
+        class _Ctx:
+            def __enter__(self_):
+                self_.prior = getattr(app.state, "title_service", None)
+                app.state.title_service = title_svc
+                return self_
+
+            def __exit__(self_, *_):
+                app.state.title_service = self_.prior
+
+        return _Ctx()
+
+    def test_title_event_emitted_on_first_exchange(self, stream_client):
+        """title event fires between sources and done on the first exchange."""
+        mock_title_svc = MagicMock()
+
+        async def _generate(user_msg, assistant_msg):
+            return "Patient Medication Review"
+
+        mock_title_svc.generate = _generate
+
+        with self._swap_title_svc(mock_title_svc):
+            with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
+                events = parse_sse_events(r)
+
+        types = [e["type"] for e in events]
+        assert "title" in types
+
+        title_event = next(e for e in events if e["type"] == "title")
+        assert title_event["data"]["title"] == "Patient Medication Review"
+        assert "conversation_id" in title_event["data"]
+
+    def test_title_event_precedes_done(self, stream_client):
+        """title event fires before done."""
+        mock_title_svc = MagicMock()
+
+        async def _generate(user_msg, assistant_msg):
+            return "Some Title"
+
+        mock_title_svc.generate = _generate
+
+        with self._swap_title_svc(mock_title_svc):
+            with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
+                events = parse_sse_events(r)
+
+        types = [e["type"] for e in events]
+        assert types.index("title") < types.index("done")
+
+    def test_title_event_not_emitted_when_title_service_is_none(self, stream_client):
+        """No title event when title_service is None (unconfigured)."""
+        with self._swap_title_svc(None):
+            with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
+                events = parse_sse_events(r)
+
+        assert not any(e["type"] == "title" for e in events)
+        assert any(e["type"] == "done" for e in events)
+
+    def test_title_event_not_emitted_when_generate_returns_none(self, stream_client):
+        """No title event when TitleService.generate() returns None (both paths empty)."""
+        mock_title_svc = MagicMock()
+
+        async def _generate(user_msg, assistant_msg):
+            return None
+
+        mock_title_svc.generate = _generate
+
+        with self._swap_title_svc(mock_title_svc):
+            with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
+                events = parse_sse_events(r)
+
+        assert not any(e["type"] == "title" for e in events)
+        assert any(e["type"] == "done" for e in events)
+
+    def test_title_event_not_emitted_on_second_exchange(self, stream_client):
+        """No title event on a follow-up turn (conversation_id provided)."""
+        mock_title_svc = MagicMock()
+
+        async def _generate(user_msg, assistant_msg):
+            return "Should Not Appear"
+
+        mock_title_svc.generate = _generate
+
+        with self._swap_title_svc(mock_title_svc):
+            # First turn — get conv_id
+            with stream_client.stream("POST", "/api/query/stream", json={"query": "First"}) as r:
+                events1 = parse_sse_events(r)
+            conv_id = next(e for e in events1 if e["type"] == "done")["data"]["conversation_id"]
+
+            # Second turn — must not emit title
+            with stream_client.stream(
+                "POST", "/api/query/stream",
+                json={"query": "Follow-up", "conversation_id": conv_id},
+            ) as r:
+                events2 = parse_sse_events(r)
+
+        assert not any(e["type"] == "title" for e in events2)
+        assert any(e["type"] == "done" for e in events2)
+
+    def test_done_still_fires_when_title_db_write_fails(self, stream_client):
+        """done fires and message_saved is True even if the title DB write raises."""
+        mock_title_svc = MagicMock()
+
+        async def _generate(user_msg, assistant_msg):
+            return "Title That Will Fail"
+
+        mock_title_svc.generate = _generate
+
+        from main import app
+        from services.conversation_service import ConversationService
+
+        original_update = ConversationService.update_conversation_title
+
+        async def _failing_update(self, conversation_id, title):
+            raise Exception("DB write error")
+
+        ConversationService.update_conversation_title = _failing_update
+        try:
+            with self._swap_title_svc(mock_title_svc):
+                with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
+                    events = parse_sse_events(r)
+        finally:
+            ConversationService.update_conversation_title = original_update
+
+        # title event suppressed (DB write failed)
+        assert not any(e["type"] == "title" for e in events)
+        # done still fires with message_saved True
+        done = next(e for e in events if e["type"] == "done")
+        assert done["data"]["message_saved"] is True
 
 
 class TestStreamConversation:

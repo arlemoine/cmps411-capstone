@@ -182,6 +182,7 @@ data: <json>
 | `tool_start` | `tool: string`, `tool_use_id: string`, `iteration: number` | Before each tool call dispatches |
 | `tool_done` | `tool: string`, `tool_use_id: string`, `elapsed_ms: number`, `iteration: number` | After each tool call completes |
 | `sources` | `sources: Source[]` | Once, after the final answer is assembled |
+| `title` | `conversation_id: string`, `title: string` | First exchange only, after `sources`, before `done`. Omitted if title service is unconfigured or DB write fails |
 | `done` | `conversation_id: string`, `message_saved: boolean` | Last event on success; conversation is persisted before this fires |
 | `error` | `error: string`, `error_class: string`, `conversation_id: string` | On exception; stream ends after this event |
 
@@ -192,6 +193,7 @@ data: <json>
 - `tool_start` / `tool_done` pairs repeat for each tool call iteration
 - Multiple `tool_start` events may fire before their corresponding `tool_done` events (tools are dispatched in parallel within an iteration)
 - `sources` always precedes `done`
+- `title` fires after `sources` and before `done`, only on the first exchange of a new conversation. May be absent if the title service is unconfigured or the DB write fails — clients must not depend on its presence. When present, the DB has already been updated; a subsequent `GET /api/conversations` will reflect the title
 - After an `error` event no further events follow
 
 **Error Handling:**
@@ -261,6 +263,8 @@ async function* streamQuery(query: string, token: string, conversationId?: strin
 ### 3. Send Query (Legacy)
 
 > **Legacy endpoint — use `/api/query/stream` for new integrations.** This endpoint blocks until the full response is assembled (typically 16–36 seconds). It is retained for backward compatibility.
+>
+> **No title generation.** Conversation titles are not generated when using this endpoint. Because this endpoint is being phased out, title generation will not be added to it. Conversations started via this endpoint will have a `null` title in `GET /api/conversations` unless manually set via `PATCH /api/conversation/{id}`.
 
 **Purpose:** Submit a user query and receive AI-generated response as a single JSON object
 
@@ -526,7 +530,7 @@ Authorization: Bearer <token>
 
 - Sorted by `updated_at` descending (most recently active first)
 - Returns an empty list (`"conversations": [], "count": 0`) if the user has no conversations — never 404
-- `title` is always present in the response but currently always `null` — clients should render a fallback (e.g., first user message content)
+- `title` is populated automatically after the first exchange via the streaming SSE flow. Clients should still render a fallback for conversations created before this feature was deployed (i.e., where `title` is null)
 - `updated_at` advances only when a message is written, not on reads
 - No pagination — all conversations are returned in a single response. This is intentional for the current scope; future versions may add `limit`/`offset` query parameters
 - Not intended for frequent polling; call on mount and after conversation creation
@@ -693,6 +697,7 @@ Authorization: Bearer <token>
    event: tool_done       data: {"tool": "get_patient_full_info", "elapsed_ms": 312.4, "iteration": 1}
    event: text_delta      data: {"text": "Yes, patient 123 meets the criteria [1][2]..."}
    event: sources         data: {"sources": [...]}
+   event: title           data: {"conversation_id": "3fa85f64-...", "title": "Patient 123 Diabetes Criteria"}
    event: done            data: {"conversation_id": "3fa85f64-...", "message_saved": true}
 ```
 
@@ -769,6 +774,7 @@ export type StreamEvent =
   | { type: 'tool_start'; data: { tool: string; tool_use_id: string; iteration: number } }
   | { type: 'tool_done'; data: { tool: string; tool_use_id: string; elapsed_ms: number; iteration: number } }
   | { type: 'sources'; data: { sources: Source[] } }
+  | { type: 'title'; data: { conversation_id: string; title: string } }
   | { type: 'done'; data: { conversation_id: string; message_saved: boolean } }
   | { type: 'error'; data: { error: string; error_class: string; conversation_id: string } };
 

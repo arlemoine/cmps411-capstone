@@ -15,9 +15,8 @@ It is optimized for cross-session continuity and near-term execution.
 
 ### Major Development Focus
 
-Conversation management UX and streaming — PRs A–E (auth, persistence, doc refresh) are
-complete. Next focus: delete conversation (PR F), response streaming (PR G), and title
-generation (PR H).
+Conversation management and streaming — PRs A–G are complete (auth, persistence, doc refresh,
+delete conversation, response streaming). Next focus: conversation title generation (PR H).
 
 ## Execution Plan (Incremental PR Sequence)
 
@@ -126,7 +125,7 @@ Questions to consider:
 - Are there any related records beyond messages that need to be cleaned up on delete?
 - Should the API spec include a `DELETE` curl example in the testing section?
 
-### PR G: Response Streaming
+### PR G: Response Streaming ✅ MERGED
 
 Goal:
 
@@ -136,24 +135,22 @@ Goal:
 
 What it does:
 
-- The query endpoint streams response tokens to the frontend as they arrive from Bedrock.
-- The frontend can begin rendering text immediately, giving the impression of a much faster
-  response.
-- Tool activity (when the AI is calling MCP or RAG) can be surfaced as intermediate status
-  events so the user knows something is happening.
+- `POST /api/query/stream` — SSE endpoint; yields `tool_start`, `tool_done`, `text_delta`,
+  `sources`, `done`, and `error` events.
+- `text_delta` events carry incremental response text as tokens arrive from Bedrock.
+- `tool_start` / `tool_done` events surface MCP and RAG activity so the UI can show
+  progress while the AI is working.
+- Messages are persisted only after the stream completes successfully — mirrors the
+  non-streaming endpoint's pattern so a failed stream never saves a dangling user message.
+- `POST /api/query` (non-streaming) is retained as a legacy fallback; the two endpoints
+  share a single 20/min rate-limit bucket to prevent circumventing the cap by switching paths.
+- Transport: SSE (`text/event-stream`) with `Cache-Control: no-cache` and
+  `X-Accel-Buffering: no` (disables nginx buffering for real-time delivery).
 
 How the frontend uses it:
 
-The frontend switches from a single fetch-and-render pattern to consuming a streamed response
-(SSE or chunked transfer). The existing non-streaming query endpoint is replaced by the
-streaming endpoint — there is no fallback.
-
-Questions to consider:
-
-- What streaming transport is most appropriate — SSE (Server-Sent Events) or chunked HTTP?
-- How should tool activity events (RAG search, MCP lookup) be represented in the stream?
-- How does conversation persistence interact with streaming — when are messages written to the
-  DB relative to the stream?
+The frontend consumes the SSE stream from `/api/query/stream`. The `done` event carries
+`conversation_id` and `message_saved` so the frontend knows when to update the sidebar.
 
 ### PR H: Conversation Title Generation
 
