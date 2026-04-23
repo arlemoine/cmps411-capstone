@@ -1,0 +1,183 @@
+# Azure DevOps Pipeline for Production Environment Deployment
+
+trigger:
+  branches:
+    include:
+      - production # Trigger on pushes to the 'production' branch
+
+variables:
+  # AWS Configuration
+  AWS_REGION: 'us-east-1'
+  AWS_ACCOUNT_ID: '387197481800'
+  ECS_CLUSTER_NAME: 'healthcare-ai-prod-cluster'
+
+  # ECR Repository URLs
+  ECR_CHAT_UI: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/chat-ui'
+  ECR_ORCHESTRATOR: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/llm-orchestrator'
+  ECR_MCP_SERVER: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/mcp-server'
+
+  # Service Names
+  SERVICE_CHAT_UI: 'healthcare-ai-prod-chat-ui'
+  SERVICE_ORCHESTRATOR: 'healthcare-ai-prod-orchestrator'
+  SERVICE_MCP_SERVER: 'healthcare-ai-prod-mcp-server'
+
+  # Terraform Directory
+  TF_WORKING_DIR: 'infra/terraform'
+
+  # Database Configuration (Set these as secret variables in the pipeline UI)
+  DB_USERNAME: 'dbadmin'
+  # DB_PASSWORD: '(set as secret variable in pipeline)'
+
+  # Production Domain
+  PROD_DOMAIN: 'medai-prod.selucapstone.com'
+
+stages:
+- stage: TerraformApply
+  displayName: 'Apply Production Infrastructure'
+  jobs:
+  - job: Terraform
+    displayName: 'Terraform Plan & Apply'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - script: |
+        set -e
+        if ! command -v terraform &> /dev/null; then
+          echo "Terraform not found, installing..."
+          wget -q https://releases.hashicorp.com/terraform/1.5.7/terraform_1.5.7_linux_amd64.zip
+          unzip -o terraform_1.5.7_linux_amd64.zip
+          sudo mv terraform /usr/local/bin/
+          rm terraform_1.5.7_linux_amd64.zip
+        fi
+
+        echo "##[group]Terraform Init - Production Backend"
+        terraform init \
+          -backend-config="bucket=capstone-dev-terraform" \
+          -backend-config="key=prod/terraform.tfstate" \
+          -backend-config="region=$(AWS_REGION)"
+        echo "##[endgroup]"
+
+        echo "##[group]Terraform Plan - Production"
+        terraform plan -out=tfplan \
+          -var-file="prod.tfvars" \
+          -var="db_password=$(DB_PASSWORD)" \
+          -var="db_username=$(DB_USERNAME)" \
+          -var="aws_region=$(AWS_REGION)"
+        echo "##[endgroup]"
+
+        echo "##[group]Terraform Apply - Production"
+        terraform apply -auto-approve tfplan
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Terraform Init, Plan & Apply (Production)'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+        AWS_DEFAULT_REGION: $(AWS_REGION)
+
+- stage: BuildAndDeployApplications
+  displayName: 'Build and Deploy Production Containers'
+  jobs:
+  - job: ChatUI
+    displayName: 'Chat UI'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
+      displayName: 'ECR Login'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+    - script: |
+        echo "##[group]Build Chat UI Image (Production)"
+        docker build -f chat-ui/Dockerfile.prod \
+          --build-arg VITE_API_BASE_URL=https://$(PROD_DOMAIN) \
+          -t $(ECR_CHAT_UI):$(Build.BuildId) \
+          -t $(ECR_CHAT_UI):latest \
+          chat-ui/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push Chat UI Image to ECR"
+        docker push $(ECR_CHAT_UI):$(Build.BuildId)
+        docker push $(ECR_CHAT_UI):latest
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_CHAT_UI) --force-new-deployment --region $(AWS_REGION)
+      displayName: 'Update ECS Service'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+  - job: Orchestrator
+    displayName: 'LLM Orchestrator'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
+      displayName: 'ECR Login'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+    - script: |
+        echo "##[group]Build Orchestrator Image (Production)"
+        docker build -t $(ECR_ORCHESTRATOR):$(Build.BuildId) -t $(ECR_ORCHESTRATOR):latest llm-orchestrator/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push Orchestrator Image to ECR"
+        docker push $(ECR_ORCHESTRATOR):$(Build.BuildId)
+        docker push $(ECR_ORCHESTRATOR):latest
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_ORCHESTRATOR) --force-new-deployment --region $(AWS_REGION)
+      displayName: 'Update ECS Service'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+  - job: MCPServer
+    displayName: 'MCP Server'
+    pool:
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    - script: |
+        aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com
+      displayName: 'ECR Login'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+    - script: |
+        echo "##[group]Build MCP Server Image (Production)"
+        docker build -t $(ECR_MCP_SERVER):$(Build.BuildId) -t $(ECR_MCP_SERVER):latest mcp-server/
+        echo "##[endgroup]"
+      displayName: 'Build Docker Image'
+
+    - script: |
+        echo "##[group]Push MCP Server Image to ECR"
+        docker push $(ECR_MCP_SERVER):$(Build.BuildId)
+        docker push $(ECR_MCP_SERVER):latest
+        echo "##[endgroup]"
+      displayName: 'Push Image to ECR'
+
+    - script: |
+        aws ecs update-service --cluster $(ECS_CLUSTER_NAME) --service $(SERVICE_MCP_SERVER) --force-new-deployment --region $(AWS_REGION)
+      displayName: 'Update ECS Service'
+      env:
+        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
