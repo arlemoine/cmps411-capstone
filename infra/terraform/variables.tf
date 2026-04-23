@@ -50,3 +50,15 @@ variable "container_memory" {
   type        = number
   default     = 512
 }
+
+variable "ssl_certificate_arn" {
+  description = "ARN of ACM SSL certificate for ALB HTTPS listener"
+  type        = string
+  # Set in environment-specific tfvars files
+}
+
+variable "bedrock_kb_id" {
+  description = "Bedrock Knowledge Base ID for RAG queries"
+  type        = string
+  default     = "XMHIUA8DXU" # DEV default
+}
