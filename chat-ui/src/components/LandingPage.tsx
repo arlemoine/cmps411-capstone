@@ -46,7 +46,6 @@ function LandingPage({ theme, toggleTheme }: LandingPageProps) {
             </button>
             <div className="flex items-center gap-4 text-xs font-medium text-slate-500 dark:text-slate-400">
               <span className="flex items-center gap-1.5"><GraduationCap className="w-4 h-4" /> Capstone Project</span>
-              <span className="flex items-center gap-1.5"><FlaskConical className="w-4 h-4" /> Research Prototype</span>
             </div>
           </div>
         </div>

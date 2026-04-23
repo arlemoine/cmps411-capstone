@@ -4,7 +4,7 @@ import { signOut } from 'aws-amplify/auth';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  sendQuery,
+  sendQueryStream,
   Source,
   PatientSearchResult,
   ConversationSummary,
@@ -13,10 +13,11 @@ import {
   deleteConversation,
   searchPatients,
 } from '../services/orchestrator';
+
 import logoDark from '../assets/medai-dark-logo.svg';
 import logoLight from '../assets/medai-light-logo.svg';
 import {
-  Plus, LogOut, Copy, Activity,
+  Plus, LogOut, Copy,
   Send, Moon, Sun, Database, FileText, X,
   Square, Trash2, CheckCircle2
 } from 'lucide-react';
@@ -51,6 +52,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
   const [selectedPatientMrn, setSelectedPatientMrn] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState(false);
   const [selectedSource, setSelectedSource] = useState<Source | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
@@ -60,29 +62,6 @@ function Chat({ theme, toggleTheme }: ChatProps) {
     { id: 'labs', label: 'Lab results summary', prompt: 'Summarize recent lab results for' },
     { id: 'history', label: 'Medical history', prompt: 'What is the medical history of' },
   ];
-
-  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
-
-  const streamIntoLastAiMessage = async (fullText: string) => {
-    setIsStreaming(true);
-    try {
-      const delay = 12;
-      for (let i = 0; i < fullText.length; i++) {
-        const ch = fullText[i];
-        setMessages(prev => {
-          const next = [...prev];
-          const lastIdx = next.length - 1;
-          if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
-            next[lastIdx] = { ...next[lastIdx], text: next[lastIdx].text + ch };
-          }
-          return next;
-        });
-        if (ch !== ' ') await sleep(delay);
-      }
-    } finally {
-      setIsStreaming(false);
-    }
-  };
 
   const generateConversationTitle = useCallback((conversation: ConversationSummary): string => {
     if (conversation.title) return conversation.title;
@@ -240,8 +219,16 @@ function Chat({ theme, toggleTheme }: ChatProps) {
     }
   };
 
+  const toolToStatus = (tool: string): string => {
+    if (tool === 'search_clinical_documents') return 'Searching clinical documents...';
+    if (tool.startsWith('get_patient_')) return 'Retrieving patient data...';
+    if (tool === 'search_patients') return 'Searching patient records...';
+    if (tool === 'search_veterans_by_exposure') return 'Searching exposure records...';
+    return `Using ${tool.replace(/_/g, ' ')}...`;
+  };
+
   const handleSend = async () => {
-    if (message.trim() && !isLoading) {
+    if (message.trim() && !isLoading && !isStreaming) {
       let userMessage = message;
       if (selectedPatientMrn && selectedPatientName) {
         userMessage = userMessage.replace(
@@ -255,23 +242,73 @@ function Chat({ theme, toggleTheme }: ChatProps) {
       setSelectedPatientName(null);
       setSelectedPatientMrn(null);
       setIsLoading(true);
+      setStatusMessage('Planning...');
+
+      let currentConvId = conversationId;
+      let fullText = '';
+      let finalSources: Source[] = [];
+      let toolCallCount = 0;
+      let toolDoneCount = 0;
 
       try {
-        const response = await sendQuery(userMessage, conversationId);
-        if (!conversationId) {
-          setConversationId(response.conversation_id);
-          setSelectedConversationId(response.conversation_id);
-          localStorage.setItem('currentConversationId', response.conversation_id);
+        const stream = sendQueryStream(userMessage, currentConvId);
+        for await (const event of stream) {
+          switch (event.type) {
+            case 'tool_start':
+              toolCallCount++;
+              setStatusMessage(toolToStatus(event.tool));
+              break;
+            case 'tool_done':
+              toolDoneCount++;
+              break;
+            case 'text_delta':
+              if (toolCallCount > 0 && toolDoneCount === toolCallCount) {
+                setStatusMessage(null);
+              }
+              fullText += event.text;
+              setMessages(prev => {
+                const next = [...prev];
+                const lastIdx = next.length - 1;
+                if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
+                  next[lastIdx] = { ...next[lastIdx], text: next[lastIdx].text + event.text };
+                } else {
+                  next.push({ text: event.text, sender: 'ai', timestamp: new Date().toISOString() });
+                }
+                return next;
+              });
+              break;
+            case 'sources':
+              finalSources = event.sources;
+              break;
+            case 'done':
+              setStatusMessage(null);
+              if (!currentConvId) {
+                currentConvId = event.conversation_id;
+                setConversationId(event.conversation_id);
+                setSelectedConversationId(event.conversation_id);
+                localStorage.setItem('currentConversationId', event.conversation_id);
+              }
+              setMessages(prev => {
+                const next = [...prev];
+                const lastIdx = next.length - 1;
+                if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
+                  next[lastIdx] = { ...next[lastIdx], sources: finalSources };
+                }
+                return next;
+              });
+              break;
+            case 'error':
+              setStatusMessage(null);
+              setMessages(prev => [...prev, {
+                text: `Error: ${event.error}`,
+                sender: 'ai',
+              }]);
+              break;
+          }
         }
-        setMessages(prev => [...prev, {
-          text: '',
-          sender: 'ai',
-          sources: response.sources,
-          timestamp: new Date().toISOString(),
-        }]);
-        await streamIntoLastAiMessage(response.response);
         await fetchConversationsHandler();
       } catch (err) {
+        setStatusMessage(null);
         const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
         setMessages(prev => [...prev, {
           text: `Error: ${errorMessage}`,
@@ -280,6 +317,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
         console.error(err);
       } finally {
         setIsLoading(false);
+        setStatusMessage(null);
       }
     }
   };
@@ -402,11 +440,6 @@ function Chat({ theme, toggleTheme }: ChatProps) {
               <div key={idx} className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'} max-w-4xl mx-auto w-full`}>
                 {/* Message header */}
                 <div className={`flex items-center gap-2 mb-1.5 ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}>
-                  {msg.sender === 'ai' && (
-                    <div className="w-5 h-5 rounded-sm bg-teal-600 flex items-center justify-center text-white flex-shrink-0">
-                      <Activity className="w-3 h-3" />
-                    </div>
-                  )}
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     {msg.sender === 'user' ? displayName : 'MedAI Engine'}
                   </span>
@@ -474,12 +507,9 @@ function Chat({ theme, toggleTheme }: ChatProps) {
           )}
 
           {/* Loading indicator */}
-          {isLoading && !isStreaming && (
+          {isLoading && (
             <div className="flex flex-col items-start max-w-4xl mx-auto w-full">
               <div className="flex items-center gap-2 mb-1.5">
-                <div className="w-5 h-5 rounded-sm bg-teal-600 flex items-center justify-center text-white">
-                  <Activity className="w-3 h-3" />
-                </div>
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">MedAI Engine</span>
                 <span className="text-xs text-slate-400 dark:text-slate-500">{new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
               </div>
@@ -491,7 +521,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
                       <span className="w-2 h-2 bg-teal-500 rounded-full animate-pulse" style={{ animationDelay: '150ms' }}></span>
                       <span className="w-2 h-2 bg-teal-500 rounded-full animate-pulse" style={{ animationDelay: '300ms' }}></span>
                     </div>
-                    <span>Thinking...</span>
+                    <span>{statusMessage || 'Thinking...'}</span>
                   </div>
                 </div>
               </div>
