@@ -6,10 +6,11 @@ mocked QueryRouter so tests never hit real AWS or MCP endpoints.
 
 import re
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from conftest import parse_sse_events
 from services.bedrock_service import BedrockServiceError
+from services.conversation_service import ConversationService
 from services.mcp_service import MCPServiceError
 from services.query_router import QueryRouterError
 from services.rag_service import RAGServiceError
@@ -396,21 +397,13 @@ class TestStreamTitleEvent:
 
         mock_title_svc.generate = _generate
 
-        from main import app
-        from services.conversation_service import ConversationService
-
-        original_update = ConversationService.update_conversation_title
-
         async def _failing_update(self, conversation_id, title):
             raise Exception("DB write error")
 
-        ConversationService.update_conversation_title = _failing_update
-        try:
+        with patch.object(ConversationService, "update_conversation_title", new=_failing_update):
             with self._swap_title_svc(mock_title_svc):
                 with stream_client.stream("POST", "/api/query/stream", json={"query": "test"}) as r:
                     events = parse_sse_events(r)
-        finally:
-            ConversationService.update_conversation_title = original_update
 
         # title event suppressed (DB write failed)
         assert not any(e["type"] == "title" for e in events)

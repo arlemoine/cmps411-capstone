@@ -18,7 +18,9 @@ _TITLE_SYSTEM_PROMPT = (
     "that describes the topic.\n\n"
     "Rules:\n"
     "- Output ONLY the title text -- no preamble, no explanation, no quotes.\n"
-    "- Do not end with punctuation unless it is part of an acronym or abbreviation."
+    "- Do not end with punctuation unless it is part of an acronym or abbreviation.\n"
+    "- The title MUST be 60 characters or fewer. Count carefully.\n"
+    "Examples: 'Patient 1 Medications', 'Diabetes Protocol Review', 'Lab Results Summary'"
 )
 
 _FALLBACK_MAX_CHARS = 60

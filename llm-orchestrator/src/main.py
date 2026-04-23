@@ -826,7 +826,14 @@ async def query_stream_endpoint(
             if body.conversation_id is None and message_saved:
                 title_svc = getattr(request.app.state, "title_service", None)
                 if title_svc is not None:
-                    title = await title_svc.generate(body.query, full_text)
+                    try:
+                        title = await asyncio.wait_for(
+                            title_svc.generate(body.query, full_text),
+                            timeout=10.0,
+                        )
+                    except asyncio.TimeoutError:
+                        logger.warning("Title generation timed out for %s — skipping", conv_id)
+                        title = None
                     if title:
                         try:
                             await service.update_conversation_title(conv_id, title)

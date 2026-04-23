@@ -1090,7 +1090,6 @@ done
 
 Planned additions tracked in [`docs/plans/orchestrator_pr_plans.md`](plans/orchestrator_pr_plans.md):
 
-- **Conversation title auto-generation** — `title` is currently always `null`; clients should render a fallback (e.g. first user message)
 - **Pagination** — `GET /api/conversations` currently returns all conversations; `limit`/`offset` parameters planned
 - **Audit logging** — patient data access logging for HIPAA compliance
 - **Knowledge base upload endpoint** — document ingestion via API
