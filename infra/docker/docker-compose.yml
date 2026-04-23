@@ -19,7 +19,8 @@ services:
     networks:
       - capstone
     depends_on:
-      - database
+      database:
+        condition: service_healthy
 
   llm-orchestrator:
     container_name: capstone-orchestrator
@@ -40,7 +41,10 @@ services:
     networks:
       - capstone
     depends_on:
-      - mcp-server
+      mcp-server:
+        condition: service_started
+      database:
+        condition: service_healthy
 
   chat-ui:
     container_name: capstone-chat-ui
@@ -78,6 +82,12 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init:/docker-entrypoint-initdb.d:z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev -d postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     networks:
       - capstone
 
