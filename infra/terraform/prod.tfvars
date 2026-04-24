@@ -8,8 +8,8 @@ aws_region  = "us-east-1"
 container_cpu    = 512
 container_memory = 1024
 
-# Production SSL Certificate (TODO: Request production cert for medai-prod.selucapstone.com)
-ssl_certificate_arn = "arn:aws:acm:us-east-1:387197481800:certificate/PROD_CERT_ID_HERE"
+# Production SSL Certificate (TODO: Request production cert for medai-prod.selucapstone.com and update this)
+ssl_certificate_arn = "arn:aws:acm:us-east-1:387197481800:certificate/PROD_CERT_ARN_REPLACE_ME"
 
-# Production Bedrock KB (TODO: Create production KB or use same as dev)
+# Production Bedrock KB (same as DEV for now)
 bedrock_kb_id = "XMHIUA8DXU"

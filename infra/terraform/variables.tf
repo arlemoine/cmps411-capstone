@@ -54,11 +54,11 @@ variable "container_memory" {
 variable "ssl_certificate_arn" {
   description = "ARN of ACM SSL certificate for ALB HTTPS listener"
   type        = string
-  # Set in environment-specific tfvars files
+  default     = "arn:aws:acm:us-east-1:387197481800:certificate/e3706d7c-dc53-42d4-ac29-86c35d6dc7dd"
 }
 
 variable "bedrock_kb_id" {
   description = "Bedrock Knowledge Base ID for RAG queries"
   type        = string
-  default     = "XMHIUA8DXU" # DEV default
+  default     = "XMHIUA8DXU"
 }

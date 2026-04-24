@@ -179,11 +179,11 @@ resource "aws_ecs_task_definition" "orchestrator" {
         },
         {
           name  = "COGNITO_USER_POOL_ID"
-          value = aws_cognito_user_pool.shared_user_pool.id
+          value = aws_cognito_user_pool.dev_user_pool.id
         },
         {
           name  = "COGNITO_CLIENT_ID"
-          value = aws_cognito_user_pool_client.shared_chat_ui_client.id
+          value = aws_cognito_user_pool_client.dev_chat_ui_client.id
         },
         {
           name  = "DEV_MODE"
