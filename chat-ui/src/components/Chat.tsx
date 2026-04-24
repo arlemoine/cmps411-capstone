@@ -61,6 +61,14 @@ function Chat({ theme, toggleTheme }: ChatProps) {
     { id: 'medications', label: 'Review medications', prompt: 'What medications is patient taking' },
     { id: 'labs', label: 'Lab results summary', prompt: 'Summarize recent lab results for' },
     { id: 'history', label: 'Medical history', prompt: 'What is the medical history of' },
+    { id: 'sc_disabilities', label: 'Service-connected disabilities', prompt: 'What are the service-connected disabilities for' },
+    { id: 'military_service', label: 'Military service history', prompt: 'Show the military service history for' },
+    { id: 'exposure_check', label: 'Toxic exposure check', prompt: 'Does have any toxic exposure records like Agent Orange or burn pits' },
+    { id: 'presumptive_eligibility', label: 'Presumptive eligibility', prompt: 'Check presumptive service-connection eligibility for' },
+    { id: 'clinical_reminders', label: 'Overdue clinical reminders', prompt: 'What clinical reminders are overdue for' },
+    { id: 'sc_queue', label: 'SC determination queue', prompt: 'Show the pending service-connection determination queue' },
+    { id: 'overdue_veterans', label: 'High-priority overdue veterans', prompt: 'Find high-priority veterans who are overdue for visits' },
+    { id: 'full_patient_info', label: 'Full patient overview', prompt: 'Give me a full overview of patient' },
   ];
 
   const generateConversationTitle = useCallback((conversation: ConversationSummary): string => {
