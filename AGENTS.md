@@ -31,5 +31,6 @@ Exceptions: security warnings, irreversible confirmations, multi-step sequences 
 ## 5. Version Control
 - Never commit without explicit permission.
 - Conventional Commits, max 72-char subject (e.g. `feat: add user auth`).
+- Commit body: exactly 1 sentence. No more.
 - No AI mentions in commit history.
 - NEVER commit, modify, or update this `.clinerules` file. Must be in `.gitignore`.
