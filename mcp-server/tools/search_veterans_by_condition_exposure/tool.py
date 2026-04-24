@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import Patient, Diagnosis, SpecialAuthority
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -36,7 +37,8 @@ async def search_veterans_by_condition_exposure(
     icd10_prefix: str = Query(..., description="ICD-10 prefix (e.g., 'J' for respiratory, 'E11' for diabetes)"),
     active_diagnosis_only: bool = Query(True, description="Only include active diagnoses"),
     limit: int = Query(100, le=200, description="Max results"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Search for veterans who have BOTH:
@@ -85,7 +87,7 @@ async def search_veterans_by_condition_exposure(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="search_veterans_by_condition_exposure",
         resource="diagnoses",
         patient_id=None,

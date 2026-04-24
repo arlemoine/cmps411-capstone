@@ -236,7 +236,6 @@ export async function loadConversationHistory(conversationId: string): Promise<C
   const token = await getAccessToken();
 
   const url = `${BASE_URL}/api/conversation/${conversationId}`;
-  console.log('Loading conversation from:', url);
 
   try {
     const response = await fetch(url, {
@@ -461,6 +460,7 @@ export async function* sendQueryStream(
   query: string,
   conversationId?: string,
   timeoutMs: number = 120000,
+  externalSignal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
   const trimmedQuery = query.trim();
   if (!trimmedQuery) throw new Error('Query cannot be empty');
@@ -473,6 +473,11 @@ export async function* sendQueryStream(
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
   const token = await getAccessToken();
 
   let response: Response;
@@ -491,6 +496,9 @@ export async function* sendQueryStream(
   } catch (err) {
     clearTimeout(timeoutId);
     if (err instanceof Error && err.name === 'AbortError') {
+      if (externalSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       throw new Error('Request timed out. The AI is taking longer than expected to respond. Please try again.');
     }
     throw err;

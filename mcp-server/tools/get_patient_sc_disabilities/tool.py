@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import RatedDisability, VAEligibility, to_dict
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -40,7 +41,8 @@ class SCDisabilitySummary(BaseModel):
 @router.get("/get_patient_sc_disabilities/{patient_id}", response_model=SCDisabilitySummary)
 async def get_patient_sc_disabilities(
     patient_id: str,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Get all service-connected disabilities for a patient.
@@ -84,7 +86,7 @@ async def get_patient_sc_disabilities(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="get_patient_sc_disabilities",
         resource="rated_disabilities",
         patient_id=patient_id,

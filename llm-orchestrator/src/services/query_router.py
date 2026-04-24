@@ -155,12 +155,12 @@ class QueryRouter:
     # LEGACY: Not intended for active use. Retained for backward compatibility
     # with POST /api/query (non-streaming endpoint). Use process_stream() for
     # all new integrations.
-    async def process(self, query: str, history: list[dict]) -> QueryResponse:
+    async def process(self, query: str, history: list[dict], user_id: str | None = None) -> QueryResponse:
         """Route a query through the agentic tool_use loop (legacy blocking path).
 
         Delegates to _run_agentic_loop() with no event callback.
         """
-        text, sources = await self._run_agentic_loop(query, history, on_event=None)
+        text, sources = await self._run_agentic_loop(query, history, on_event=None, user_id=user_id)
         return QueryResponse(conversation_id="", response=text, sources=sources)
 
     async def _run_agentic_loop(
@@ -168,6 +168,7 @@ class QueryRouter:
         query: str,
         history: list[dict],
         on_event: Callable[[str, dict], None] | None = None,
+        user_id: str | None = None,
     ) -> tuple[str, list[Source]]:
         """Canonical agentic tool_use loop.
 
@@ -257,7 +258,7 @@ class QueryRouter:
                     return r, stage_timer_elapsed_ms(t)
 
                 dispatch_results_timed = await asyncio.gather(
-                    *[_timed_dispatch(tr) for tr in result.tool_requests],
+                    *[_timed_dispatch(tr, user_id) for tr in result.tool_requests],
                     return_exceptions=True,
                 )
                 dispatch_duration_ms = stage_timer_elapsed_ms(dispatch_start)
@@ -353,6 +354,7 @@ class QueryRouter:
         self,
         query: str,
         history: list[dict],
+        user_id: str | None = None,
     ) -> AsyncGenerator[tuple[str, dict], None]:
         """Streaming entry point. Yields (event_type, data_dict) tuples.
 
@@ -367,7 +369,7 @@ class QueryRouter:
 
         async def _run() -> None:
             try:
-                await self._run_agentic_loop(query, history, on_event=on_event)
+                await self._run_agentic_loop(query, history, on_event=on_event, user_id=user_id)
             except Exception as exc:
                 queue.put_nowait(exc)
                 return
@@ -394,7 +396,7 @@ class QueryRouter:
 
         await task  # surface any unexpected task exception
 
-    async def _dispatch(self, tr: ToolRequest) -> dict:
+    async def _dispatch(self, tr: ToolRequest, user_id: str | None = None) -> dict:
         """Dispatch a single tool call and return a result dict.
 
         Returns a dict containing:
@@ -433,7 +435,7 @@ class QueryRouter:
                 "rag_chunks": chunks,
             }
         else:
-            result = await self._mcp.call_tool(tr.name, tr.input)
+            result = await self._mcp.call_tool(tr.name, tr.input, user_id=user_id)
             # Bedrock toolResult.json must be an object, not an array.
             json_payload = result if isinstance(result, dict) else {"results": result}
             return {

@@ -631,7 +631,7 @@ async def query_endpoint(
     set_conversation_id(conv_id)
 
     try:
-        result = await router.process(body.query, history)
+        result = await router.process(body.query, history, user_id=service._user_id)
     except BedrockServiceError as exc:
         logger.error("Bedrock upstream error for conversation %s: %s", conv_id, exc)
         _emit_query_completion("error", 502, error_class="BedrockServiceError")
@@ -800,7 +800,7 @@ async def query_stream_endpoint(
         message_saved = False
 
         try:
-            async for event_type, data in router.process_stream(body.query, history):
+            async for event_type, data in router.process_stream(body.query, history, user_id=service._user_id):
                 if event_type == "text_delta":
                     full_text += data["text"]
                 if event_type == "sources":

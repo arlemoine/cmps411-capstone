@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import Patient, MilitaryService, SpecialAuthority, to_dict
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -38,7 +39,8 @@ async def search_veterans_by_exposure(
     exposure_type: str = Query(..., description="AGENT_ORANGE, TOXIC_AIRBORNE_HAZARDS, CAMP_LEJEUNE, etc."),
     verified_only: bool = Query(False, description="Only return verified exposures"),
     limit: int = Query(50, le=200, description="Max results to return"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Search for veterans by exposure type.
@@ -91,7 +93,7 @@ async def search_veterans_by_exposure(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="search_veterans_by_exposure",
         resource="special_authorities",
         patient_id=None,

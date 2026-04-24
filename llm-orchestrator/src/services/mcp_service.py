@@ -386,12 +386,13 @@ class MCPService:
         """Return Bedrock toolSpec dicts for all registered MCP tools."""
         return [copy.deepcopy(entry["spec"]) for entry in _TOOL_REGISTRY]
 
-    async def call_tool(self, name: str, tool_input: dict) -> dict:
+    async def call_tool(self, name: str, tool_input: dict, user_id: str | None = None) -> dict:
         """Call a named MCP tool and return its JSON response.
 
         Args:
             name: Tool name matching a ``toolSpec.name`` in the registry.
             tool_input: Dict of input parameters from Claude's tool_use block.
+            user_id: Authenticated user ID for PHI audit attribution.
 
         Returns:
             Parsed JSON response dict from the MCP server.
@@ -416,11 +417,14 @@ class MCPService:
             url = url.replace(f"{{{key}}}", quote(str(tool_input[key]), safe=""))
 
         query_params = {k: v for k, v in tool_input.items() if k not in entry["path_params"]}
+        headers = {}
+        if user_id:
+            headers["X-User-Id"] = user_id
         stage_name = "mcp.call_tool"
         call_start = stage_timer_start()
 
         try:
-            response = await self._http.get(url, params=query_params)
+            response = await self._http.get(url, params=query_params, headers=headers)
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             duration_ms = stage_timer_elapsed_ms(call_start)

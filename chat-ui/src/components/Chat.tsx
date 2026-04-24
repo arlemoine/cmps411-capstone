@@ -54,6 +54,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
   const [selectedSource, setSelectedSource] = useState<Source | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const navigate = useNavigate();
 
   const templates = [
@@ -250,7 +251,11 @@ function Chat({ theme, toggleTheme }: ChatProps) {
       setSelectedPatientName(null);
       setSelectedPatientMrn(null);
       setIsLoading(true);
+      setIsStreaming(true);
       setStatusMessage('Planning...');
+
+      const abortController = new AbortController();
+      abortRef.current = abortController;
 
       let currentConvId = conversationId;
       let fullText = '';
@@ -259,7 +264,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
       let toolDoneCount = 0;
 
       try {
-        const stream = sendQueryStream(userMessage, currentConvId);
+        const stream = sendQueryStream(userMessage, currentConvId, 120000, abortController.signal);
         for await (const event of stream) {
           switch (event.type) {
             case 'tool_start':
@@ -317,20 +322,28 @@ function Chat({ theme, toggleTheme }: ChatProps) {
         await fetchConversationsHandler();
       } catch (err) {
         setStatusMessage(null);
-        const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
-        setMessages(prev => [...prev, {
-          text: `Error: ${errorMessage}`,
-          sender: 'ai',
-        }]);
-        console.error(err);
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          // User cancelled the stream — do nothing
+        } else {
+          const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
+          setMessages(prev => [...prev, {
+            text: `Error: ${errorMessage}`,
+            sender: 'ai',
+          }]);
+          console.error(err);
+        }
       } finally {
         setIsLoading(false);
+        setIsStreaming(false);
+        abortRef.current = null;
         setStatusMessage(null);
       }
     }
   };
 
   const handleStop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     setIsLoading(false);
     setIsStreaming(false);
   };

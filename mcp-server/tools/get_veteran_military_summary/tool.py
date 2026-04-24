@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import Patient, MilitaryService, SpecialAuthority, VAEligibility, to_dict
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -59,7 +60,8 @@ class VeteranMilitarySummary(BaseModel):
 @router.get("/get_veteran_military_summary/{patient_id}", response_model=VeteranMilitarySummary)
 async def get_veteran_military_summary(
     patient_id: str,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Get complete veteran military summary.
@@ -131,7 +133,7 @@ async def get_veteran_military_summary(
         )
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="get_veteran_military_summary",
         resource="military_service",
         patient_id=patient_id,

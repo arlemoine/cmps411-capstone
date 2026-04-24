@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import Patient, SpecialAuthority, PresumptiveCondition, Diagnosis
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -31,7 +32,8 @@ class PresumptiveMatch(BaseModel):
 async def check_presumptive_eligibility(
     patient_id: str,
     icd10_code: str | None = None,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Check if patient's diagnoses qualify for presumptive service connection.
@@ -106,7 +108,7 @@ async def check_presumptive_eligibility(
                 ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="check_presumptive_eligibility",
         resource="presumptive_conditions",
         patient_id=patient_id,
