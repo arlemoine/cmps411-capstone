@@ -58,6 +58,7 @@ from services.bedrock_service import BedrockService, BedrockServiceError
 from services.mcp_service import MCPService, MCPServiceError
 from services.query_router import QueryRouter, QueryRouterError
 from services.rag_service import RAGService, RAGServiceError
+from services.title_service import TitleService
 
 # ── Constants ─────────────────────────────────────────────────────
 
@@ -254,12 +255,22 @@ async def lifespan(app: FastAPI):
                 "Query router initialized (model=%s, kb=%s, mcp=%s)",
                 bedrock_model_id, bedrock_kb_id, mcp_server_url,
             )
+            title_model_id = os.getenv("BEDROCK_TITLE_MODEL_ID", bedrock_model_id)
+            title_bedrock_svc = BedrockService(
+                region=aws_region,
+                model_id=title_model_id,
+                obs_config=obs_config,
+            )
+            app.state.title_service = TitleService(bedrock=title_bedrock_svc)
+            logger.info("Title service initialized (model=%s)", title_model_id)
         except Exception as exc:
             logger.error("Failed to initialize query router: %s", exc)
             app.state.query_router = None
+            app.state.title_service = None
             logger.warning("Query router initialization failed — query endpoint unavailable")
     else:
         app.state.query_router = None
+        app.state.title_service = None
         if bedrock_model_id or bedrock_kb_id:
             logger.warning(
                 "Bedrock configuration appears incomplete or contains placeholder values — "
@@ -810,6 +821,31 @@ async def query_stream_endpoint(
                     )
             except Exception as exc:
                 logger.error("Failed to persist messages for %s: %s", conv_id, exc)
+
+            # Generate title on first exchange only
+            if body.conversation_id is None and message_saved:
+                title_svc = getattr(request.app.state, "title_service", None)
+                if title_svc is not None:
+                    try:
+                        title = await asyncio.wait_for(
+                            title_svc.generate(body.query, full_text),
+                            timeout=10.0,
+                        )
+                    except asyncio.TimeoutError:
+                        logger.warning("Title generation timed out for %s — skipping", conv_id)
+                        title = None
+                    if title:
+                        try:
+                            await service.update_conversation_title(conv_id, title)
+                        except Exception as exc:
+                            logger.error(
+                                "Failed to persist title for %s: %s", conv_id, exc
+                            )
+                        else:
+                            yield format_sse("title", {
+                                "conversation_id": conv_id,
+                                "title": title,
+                            })
 
             yield format_sse("done", {"conversation_id": conv_id, "message_saved": message_saved})
             _emit_query_completion("success", 200)
