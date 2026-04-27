@@ -36,6 +36,9 @@ function SignInPage({ theme, toggleTheme }: SignInPageProps) {
         username: username.trim(),
         password: password.trim()
       });
+      // Fetch user attributes and store username
+      const user = await getCurrentUser();
+      localStorage.setItem('username', user.username || username.trim());
       navigate('/chat');
     } catch (error: any) {
       console.error('Login error:', error);

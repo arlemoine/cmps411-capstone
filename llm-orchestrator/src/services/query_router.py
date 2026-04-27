@@ -252,7 +252,7 @@ class QueryRouter:
                 current_stage = "query_router.dispatch"
                 dispatch_start = stage_timer_start()
 
-                async def _timed_dispatch(tr: ToolRequest) -> tuple[dict, float]:
+                async def _timed_dispatch(tr: ToolRequest, uid: str | None = None) -> tuple[dict, float]:
                     t = stage_timer_start()
                     r = await self._dispatch(tr)
                     return r, stage_timer_elapsed_ms(t)

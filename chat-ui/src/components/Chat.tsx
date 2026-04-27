@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { signOut } from 'aws-amplify/auth';
+import { signOut, getCurrentUser } from 'aws-amplify/auth';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -96,7 +96,15 @@ function Chat({ theme, toggleTheme }: ChatProps) {
 
   useEffect(() => {
     const loadUser = async () => {
-      setDisplayName(localStorage.getItem('username') || 'User');
+      try {
+        const user = await getCurrentUser();
+        const username = user.username || localStorage.getItem('username') || 'User';
+        setDisplayName(username);
+        localStorage.setItem('username', username);
+      } catch (error) {
+        console.error('Error loading user:', error);
+        setDisplayName(localStorage.getItem('username') || 'User');
+      }
     };
     loadUser();
     fetchConversationsHandler();
