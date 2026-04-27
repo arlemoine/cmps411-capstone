@@ -13,6 +13,7 @@ from datetime import date
 from core.db_utils import get_db
 from core.models import Patient, Medication, LabResult, Diagnosis, Vital, VAEligibility, to_dict
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 # Create FastAPI router
 router = APIRouter()
@@ -111,7 +112,8 @@ def calculate_age(birth_date: date) -> int:
 @router.get("/get_patient_full_info/{patient_id}", response_model=PatientFullInfo)
 async def get_patient_full_info(
     patient_id: str,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Get complete information about one patient.
@@ -173,7 +175,7 @@ async def get_patient_full_info(
 
     # Log PHI access
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="get_patient_full_info",
         resource="patients",
         patient_id=patient_id,

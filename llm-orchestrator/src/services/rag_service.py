@@ -176,6 +176,7 @@ class RAGService:
                 citation=f"[{i + 1}]",
                 type="rag",
                 title=_uri_to_title(chunk["uri"]),
+                description=chunk["text"],
                 url=self._presign(chunk["uri"]),
             )
             for i, chunk in enumerate(chunks)

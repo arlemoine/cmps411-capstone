@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from core.db_utils import get_db
 from core.models import ServiceConnectionDetermination, Encounter, Patient
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -40,7 +41,8 @@ async def get_sc_determination_queue(
     min_confidence: float = Query(0.0, ge=0.0, le=1.0, description="Minimum AI confidence score"),
     max_confidence: float = Query(1.0, ge=0.0, le=1.0, description="Maximum AI confidence score"),
     limit: int = Query(50, le=200, description="Max results"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Get service connection determinations pending review.
@@ -94,7 +96,7 @@ async def get_sc_determination_queue(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="get_sc_determination_queue",
         resource="service_connection_determinations",
         patient_id=None,

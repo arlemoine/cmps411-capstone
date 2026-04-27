@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from core.db_utils import get_db
 from core.models import Patient, VAEligibility, Encounter
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -36,7 +37,8 @@ async def find_high_priority_veterans_overdue(
     priority_group: int = Query(1, ge=1, le=8, description="Priority group to search (1-8)"),
     months_overdue: int = Query(6, ge=1, le=24, description="Months since last visit"),
     limit: int = Query(50, le=200, description="Max results"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Find high-priority veterans overdue for visits.
@@ -107,7 +109,7 @@ async def find_high_priority_veterans_overdue(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="find_high_priority_veterans_overdue",
         resource="va_eligibility",
         patient_id=None,

@@ -15,11 +15,12 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql+asyncpg://dev:devpass@database:5432/patient_data
+      - DATABASE_URL=${DATABASE_URL}
     networks:
       - capstone
     depends_on:
-      - database
+      database:
+        condition: service_healthy
 
   llm-orchestrator:
     container_name: capstone-orchestrator
@@ -35,12 +36,15 @@ services:
       - .env
     environment:
       - MCP_SERVER_URL=http://mcp-server:8000
-      - USER_DB_URL=postgresql://dev:devpass@database:5432/user_data
+      - USER_DB_URL=${USER_DB_URL}
       - OBS_LOG_TARGET=${OBS_LOG_TARGET:-container+response}
     networks:
       - capstone
     depends_on:
-      - mcp-server
+      mcp-server:
+        condition: service_started
+      database:
+        condition: service_healthy
 
   chat-ui:
     container_name: capstone-chat-ui
@@ -70,14 +74,20 @@ services:
     container_name: capstone-database
     image: postgres:15
     environment:
-      POSTGRES_DB: postgres
-      POSTGRES_USER: dev
-      POSTGRES_PASSWORD: devpass
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init:/docker-entrypoint-initdb.d:z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev -d postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     networks:
       - capstone
 

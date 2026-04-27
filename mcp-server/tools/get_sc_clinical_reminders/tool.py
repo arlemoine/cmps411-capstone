@@ -13,6 +13,7 @@ from datetime import datetime, date
 from core.db_utils import get_db
 from core.models import ClinicalReminder, Patient, RatedDisability
 from core.audit import log_phi_access
+from core.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -38,7 +39,8 @@ async def get_sc_clinical_reminders(
     status: str = Query("OVERDUE", description="DUE, OVERDUE, COMPLETED"),
     sc_related_only: bool = Query(True, description="Only SC-related reminders"),
     limit: int = Query(100, le=200, description="Max results"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id)
 ):
     """
     Get clinical reminders for service-connected condition follow-up.
@@ -92,7 +94,7 @@ async def get_sc_clinical_reminders(
         ))
 
     log_phi_access(
-        user_id="system",
+        user_id=user_id,
         action="get_sc_clinical_reminders",
         resource="clinical_reminders",
         patient_id=None,
