@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from datetime import date, datetime
 
 from core.db_utils import get_db
-from core.models import Patient, to_dict
+from core.models import Patient, Diagnosis, to_dict
 from core.audit import log_phi_access
 from core.auth import get_current_user_id
 
@@ -127,31 +127,40 @@ async def get_patients_by_age(
 @router.get("/search_patients", response_model=List[PatientBasicInfo])
 async def search_patients(
     q: str = Query(..., min_length=1, description="Search query (name or MRN)"),
+    condition: str | None = Query(None, description="Filter by medical condition/diagnosis (e.g., 'diabetes', 'hypertension')"),
     limit: int = Query(20, le=50, description="Maximum results (max 50)"),
     db: AsyncSession = Depends(get_db),
     user_id: str = Depends(get_current_user_id)
 ):
     """
-    Search patients by name or MRN (partial match).
+    Search patients by name or MRN (partial match), optionally filtered by medical condition.
 
     Parameters:
     - q: Search query (first name, last name, or MRN)
+    - condition: Optional filter by diagnosis (partial match on description or ICD-10 code)
     - limit: Maximum number of results (default 20, max 50)
 
     Examples:
     - `/tools/search_patients?q=john` - Search by name
     - `/tools/search_patients?q=MRN-123` - Search by MRN
+    - `/tools/search_patients?q=david&condition=diabetes` - Search for David with diabetes
+    - `/tools/search_patients?q=smith&condition=hypertension` - Search for Smith with hypertension
     """
-    query = (
-        select(Patient)
-        .where(
-            Patient.first_name.ilike(f"%{q}%")
-            | Patient.last_name.ilike(f"%{q}%")
-            | Patient.mrn.ilike(f"%{q}%")
-        )
-        .order_by(Patient.last_name, Patient.first_name)
-        .limit(limit)
+    # Base query
+    query = select(Patient).where(
+        Patient.first_name.ilike(f"%{q}%")
+        | Patient.last_name.ilike(f"%{q}%")
+        | Patient.mrn.ilike(f"%{q}%")
     )
+
+    # If condition filter is provided, join to diagnoses and filter
+    if condition:
+        query = query.join(Diagnosis, Patient.id == Diagnosis.patient_id).where(
+            (Diagnosis.description.ilike(f"%{condition}%")) |
+            (Diagnosis.icd10_code.ilike(f"%{condition}%"))
+        ).distinct()
+
+    query = query.order_by(Patient.last_name, Patient.first_name).limit(limit)
 
     result = await db.execute(query)
     patients = result.scalars().all()
