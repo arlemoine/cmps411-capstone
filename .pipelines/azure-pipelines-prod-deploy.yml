@@ -110,6 +110,9 @@ stages:
         echo "##[group]Build Chat UI Image (Production)"
         docker build -f chat-ui/Dockerfile.prod \
           --build-arg VITE_API_BASE_URL=https://$(PROD_DOMAIN) \
+          --build-arg VITE_COGNITO_REGION=us-east-1 \
+          --build-arg VITE_COGNITO_USER_POOL_ID=us-east-1_XBinEf5oU \
+          --build-arg VITE_COGNITO_CLIENT_ID=7g0gh4hagq65jmsd4pc3ka7bu6 \
           -t $(ECR_CHAT_UI):$(Build.BuildId) \
           -t $(ECR_CHAT_UI):latest \
           chat-ui/
