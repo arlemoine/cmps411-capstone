@@ -30,7 +30,7 @@ output "rds_endpoint" {
 # Cognito Outputs
 output "cognito_user_pool_id" {
   description = "The ID of the Cognito User Pool"
-  value       = aws_cognito_user_pool.dev_user_pool.id
+  value       = local.user_pool_id
 }
 
 output "cognito_client_id" {
