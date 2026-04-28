@@ -6,30 +6,44 @@ trigger:
       - production # Trigger on pushes to the 'production' branch
 
 variables:
+  - group: prod-secrets  # Link the production secrets variable group (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, DB_PASSWORD)
+
   # AWS Configuration
-  AWS_REGION: 'us-east-1'
-  AWS_ACCOUNT_ID: '387197481800'
-  ECS_CLUSTER_NAME: 'healthcare-ai-prod-cluster'
+  - name: AWS_REGION
+    value: 'us-east-1'
+  - name: AWS_ACCOUNT_ID
+    value: '387197481800'
+  - name: ECS_CLUSTER_NAME
+    value: 'healthcare-ai-prod-cluster'
 
   # ECR Repository URLs
-  ECR_CHAT_UI: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/chat-ui'
-  ECR_ORCHESTRATOR: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/llm-orchestrator'
-  ECR_MCP_SERVER: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/mcp-server'
+  - name: ECR_CHAT_UI
+    value: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/chat-ui'
+  - name: ECR_ORCHESTRATOR
+    value: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/llm-orchestrator'
+  - name: ECR_MCP_SERVER
+    value: '$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com/healthcare-ai/prod/mcp-server'
 
   # Service Names
-  SERVICE_CHAT_UI: 'healthcare-ai-prod-chat-ui'
-  SERVICE_ORCHESTRATOR: 'healthcare-ai-prod-orchestrator'
-  SERVICE_MCP_SERVER: 'healthcare-ai-prod-mcp-server'
+  - name: SERVICE_CHAT_UI
+    value: 'healthcare-ai-prod-chat-ui'
+  - name: SERVICE_ORCHESTRATOR
+    value: 'healthcare-ai-prod-orchestrator'
+  - name: SERVICE_MCP_SERVER
+    value: 'healthcare-ai-prod-mcp-server'
 
   # Terraform Directory
-  TF_WORKING_DIR: 'infra/terraform'
+  - name: TF_WORKING_DIR
+    value: 'infra/terraform'
 
-  # Database Configuration (Set these as secret variables in the pipeline UI)
-  DB_USERNAME: 'dbadmin'
-  # DB_PASSWORD: '(set as secret variable in pipeline)'
+  # Database Configuration
+  - name: DB_USERNAME
+    value: 'dbadmin'
+  # DB_PASSWORD comes from prod-secrets variable group
 
   # Production Domain
-  PROD_DOMAIN: 'medai-prod.selucapstone.com'
+  - name: PROD_DOMAIN
+    value: 'medai-prod.selucapstone.com'
 
 stages:
 - stage: TerraformApply
