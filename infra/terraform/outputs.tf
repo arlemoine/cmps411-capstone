@@ -35,7 +35,7 @@ output "cognito_user_pool_id" {
 
 output "cognito_client_id" {
   description = "The ID of the Cognito App Client"
-  value       = aws_cognito_user_pool_client.dev_chat_ui_client.id
+  value       = local.client_id
 }
 
 output "cognito_domain" {
@@ -45,7 +45,7 @@ output "cognito_domain" {
 
 output "cognito_hosted_ui_url" {
   description = "The Cognito hosted UI login URL"
-  value       = "https://${var.environment == "dev" ? aws_cognito_user_pool_domain.main[0].domain : "us-east-1xbinef5ou"}.auth.us-east-1.amazoncognito.com/login?client_id=${aws_cognito_user_pool_client.dev_chat_ui_client.id}&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000"
+  value       = "https://${var.environment == "dev" ? aws_cognito_user_pool_domain.main[0].domain : "us-east-1xbinef5ou"}.auth.us-east-1.amazoncognito.com/login?client_id=${local.client_id}&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000"
 }
 
 

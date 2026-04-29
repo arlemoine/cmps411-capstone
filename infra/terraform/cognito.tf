@@ -46,9 +46,17 @@ data "aws_cognito_user_pool" "existing" {
   user_pool_id = "us-east-1_XBinEf5oU"
 }
 
-# Local value to use the correct user pool ID based on environment
+# For PROD: Reference existing client
+data "aws_cognito_user_pool_client" "existing" {
+  count        = var.environment == "prod" ? 1 : 0
+  client_id    = "7g0gh4hagq65jmsd4pc3ka7bu6"
+  user_pool_id = "us-east-1_XBinEf5oU"
+}
+
+# Local values to use the correct resources based on environment
 locals {
   user_pool_id = var.environment == "dev" ? aws_cognito_user_pool.dev_user_pool[0].id : data.aws_cognito_user_pool.existing[0].id
+  client_id    = var.environment == "dev" ? aws_cognito_user_pool_client.dev_chat_ui_client[0].id : data.aws_cognito_user_pool_client.existing[0].id
 }
 
 resource "aws_cognito_user_pool_domain" "main" {
@@ -58,6 +66,7 @@ resource "aws_cognito_user_pool_domain" "main" {
 }
 
 resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
+  count        = var.environment == "dev" ? 1 : 0
   name         = "dev-chat-ui-client"
   user_pool_id = local.user_pool_id
 
