@@ -90,6 +90,18 @@ stages:
         AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
         AWS_DEFAULT_REGION: $(AWS_REGION)
 
+    - script: |
+        echo "##[group]Initialize Production Database Schema"
+        pip3 install asyncpg
+        export DB_PASSWORD=$(DB_PASSWORD)
+        export DB_HOST=$(shell terraform output -raw rds_endpoint | cut -d: -f1)
+        python3 ../scripts/init-prod-db.py
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Initialize user_data Database Schema'
+      env:
+        DB_PASSWORD: $(DB_PASSWORD)
+
 - stage: BuildAndDeployApplications
   displayName: 'Build and Deploy Production Containers'
   jobs:
