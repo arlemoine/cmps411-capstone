@@ -82,13 +82,15 @@ resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
   callback_urls = [
     "http://localhost:3000",
     "https://medai.selucapstone.com",
-    "https://medai-prod.selucapstone.com"
+    "https://medai-prod.selucapstone.com",
+    "https://healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com"
   ]
 
   logout_urls = [
     "http://localhost:3000",
     "https://medai.selucapstone.com",
-    "https://medai-prod.selucapstone.com"
+    "https://medai-prod.selucapstone.com",
+    "https://healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com"
   ]
 
   # Validity settings

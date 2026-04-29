@@ -41,9 +41,9 @@ variables:
     value: 'dbadmin'
   # DB_PASSWORD comes from prod-secrets variable group
 
-  # Production Domain
+  # Production Domain (using ALB DNS directly until custom domain is configured)
   - name: PROD_DOMAIN
-    value: 'medai-prod.selucapstone.com'
+    value: 'healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com'
 
 stages:
 - stage: TerraformApply
