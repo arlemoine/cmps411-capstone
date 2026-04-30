@@ -89,6 +89,7 @@ stages:
 
 - stage: BuildAndDeployApplications
   displayName: 'Build and Deploy Application Containers'
+  dependsOn: []
   jobs:
   - job: ChatUI
     displayName: 'Chat UI'
