@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Moon, Sun, GraduationCap, FlaskConical } from 'lucide-react';
+import { Moon, Sun, GraduationCap } from 'lucide-react';
 import logoDark from '../assets/medai-dark-logo.svg';
 import logoLight from '../assets/medai-light-logo.svg';
 
