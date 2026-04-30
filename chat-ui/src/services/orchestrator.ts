@@ -443,13 +443,20 @@ export interface StreamEventError {
   conversation_id?: string;
 }
 
+export interface StreamEventTitle {
+  type: 'title';
+  conversation_id: string;
+  title: string;
+}
+
 export type StreamEvent =
   | StreamEventToolStart
   | StreamEventToolDone
   | StreamEventTextDelta
   | StreamEventSources
   | StreamEventDone
-  | StreamEventError;
+  | StreamEventError
+  | StreamEventTitle;
 
 /**
  * Send a query via SSE stream and yield typed events.
@@ -552,6 +559,9 @@ export async function* sendQueryStream(
                 break;
               case 'sources':
                 yield { type: 'sources', sources: data.sources };
+                break;
+              case 'title':
+                yield { type: 'title', conversation_id: data.conversation_id, title: data.title };
                 break;
               case 'done':
                 yield { type: 'done', conversation_id: data.conversation_id, message_saved: data.message_saved };

@@ -64,6 +64,9 @@ services:
     environment:
       # API URL for connecting to orchestrator (from browser)
       - VITE_API_BASE_URL=http://localhost:8080
+      # Cognito vars must have VITE_ prefix to be exposed by Vite to the browser
+      - VITE_COGNITO_USER_POOL_ID=${COGNITO_USER_POOL_ID}
+      - VITE_COGNITO_CLIENT_ID=${COGNITO_CLIENT_ID}
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     networks:
       - capstone

@@ -51,6 +51,7 @@ _SYSTEM_PROMPT = (
     "information the user did not ask for.\n"
     "- When presenting structured data (medications, lab results, etc.), use concise "
     "formatting — tables or short bullet points, not full prose for each item."
+    "- Use fewer emojis in responses."
 )
 
 # ── Exceptions ────────────────────────────────────────────────────────────────

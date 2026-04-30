@@ -35,7 +35,16 @@ The Orchestrator uses several environment variables for configuration. These are
 | `BEDROCK_MODEL_ID`      | Claude model ID (e.g., `us.anthropic.claude-sonnet-4-6`)             |
 | `BEDROCK_KB_ID`         | Bedrock Knowledge Base ID                                            |
 | `MCP_SERVER_URL`        | MCP server endpoint (e.g., `http://mcp-server:8000`)                 |
-| `OBS_LOG_TARGET`        | Observability logging target (see [full docs](#observability) below) |
+| `OBS_LOG_TARGET`        | Observability logging target. Values: `off`, `container`, `cloudwatch`, `container+cloudwatch`, `container+response`, `cloudwatch+response`, `container+cloudwatch+response` |
+| `BEDROCK_TITLE_MODEL_ID` | Model for conversation title generation (defaults to `BEDROCK_MODEL_ID` if unset — use a cheaper model like Haiku to reduce cost) |
+| `FRONTEND_URL`          | Allowed CORS origin for the deployed frontend; appended to default dev origins (`localhost:3000`, `localhost:5173`) |
+| `DB_POOL_MIN_SIZE`      | Minimum asyncpg connection pool size (default: `2`) |
+| `DB_POOL_SIZE`          | Maximum asyncpg connection pool size (default: `10`) |
+| `DB_POOL_TIMEOUT`       | asyncpg command timeout in seconds (default: `30`) |
+| `DB_CONNECT_RETRIES`    | Retry attempts for initial DB connection at startup (default: `5`) |
+| `DB_CONNECT_RETRY_DELAY` | Seconds between DB connection retries at startup (default: `3`) |
+| `CONV_RETENTION_DAYS`   | Days of inactivity before a conversation is automatically purged (default: `30`) |
+| `OBSERVABILITY_ENV`     | Environment label attached to observability events (default: `development`) |
 
 **AWS Credentials:** The orchestrator requires AWS credentials to access Bedrock services for RAG queries. Refer to the [main setup guide](../../docs/setup.md) for local configuration details.
 
