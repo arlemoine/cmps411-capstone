@@ -15,8 +15,18 @@ It is optimized for cross-session continuity and near-term execution.
 
 ### Major Development Focus
 
-Conversation management and streaming — PRs A–G are complete (auth, persistence, doc refresh,
-delete conversation, response streaming). Next focus: conversation title generation (PR H).
+All PRs A–H are complete and merged as of April 2026:
+
+- **A–E**: JWT auth, PostgreSQL persistence, conversation management, doc refresh
+- **F**: Delete conversation endpoint
+- **G**: SSE streaming (`POST /api/query/stream`)
+- **H**: Conversation title generation via `TitleService` (PR 61, Apr 24 2026)
+
+Remaining backlog (see `docs/plans/future_orchestrator_roadmap.md`):
+
+- CloudFront source URLs (blocked on Infra team)
+- Audit logging (HIPAA access trail)
+- KB upload endpoint
 
 ## Execution Plan (Incremental PR Sequence)
 
@@ -152,7 +162,7 @@ How the frontend uses it:
 The frontend consumes the SSE stream from `/api/query/stream`. The `done` event carries
 `conversation_id` and `message_saved` so the frontend knows when to update the sidebar.
 
-### PR H: Conversation Title Generation
+### PR H: Conversation Title Generation ✅ MERGED
 
 Goal:
 

@@ -43,6 +43,7 @@ All API endpoints require a valid Cognito JWT, except for the health check endpo
 - `GET /api/conversations` - Requires Bearer JWT
 - `PATCH /api/conversation/{conversation_id}` - Requires Bearer JWT
 - `DELETE /api/conversation/{conversation_id}` - Requires Bearer JWT
+- `GET /api/patients/search` - Requires Bearer JWT
 
 **Error responses:**
 
@@ -95,6 +96,7 @@ Browsers automatically send OPTIONS requests before POST/DELETE requests with cu
 | 5 | GET | /api/conversations | Yes | 100/min | List all user conversations |
 | 6 | PATCH | /api/conversation/{id} | Yes | 100/min | Rename a conversation |
 | 7 | DELETE | /api/conversation/{id} | Yes | 100/min | Delete a conversation |
+| 8 | GET | /api/patients/search | Yes | — | Search patients by name or MRN |
 
 ---
 
@@ -509,17 +511,19 @@ Authorization: Bearer <token>
   "conversations": [
     {
       "conversation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "title": null,
+      "title": "Patient 12345 Blood Pressure Discussion",
       "created_at": "2026-03-15T10:00:00Z",
       "updated_at": "2026-03-15T10:05:00Z",
-      "message_count": 4
+      "message_count": 4,
+      "first_user_message": "What is patient 12345's current blood pressure?"
     },
     {
       "conversation_id": "1a2b3c4d-5e6f-7890-abcd-ef1234567890",
       "title": null,
       "created_at": "2026-03-14T09:00:00Z",
       "updated_at": "2026-03-14T09:00:00Z",
-      "message_count": 2
+      "message_count": 2,
+      "first_user_message": null
     }
   ],
   "count": 2
@@ -530,7 +534,8 @@ Authorization: Bearer <token>
 
 - Sorted by `updated_at` descending (most recently active first)
 - Returns an empty list (`"conversations": [], "count": 0`) if the user has no conversations — never 404
-- `title` is populated automatically after the first exchange via the streaming SSE flow. Clients should still render a fallback for conversations created before this feature was deployed (i.e., where `title` is null)
+- `title` is populated automatically after the first exchange via the streaming SSE flow. Conversations created before title generation was deployed will have `title: null` permanently (no backfill) — render a fallback using `first_user_message`
+- `first_user_message` is the content of the first user message in the conversation; use it as a sidebar fallback label when `title` is `null`
 - `updated_at` advances only when a message is written, not on reads
 - No pagination — all conversations are returned in a single response. This is intentional for the current scope; future versions may add `limit`/`offset` query parameters
 - Not intended for frequent polling; call on mount and after conversation creation
@@ -683,6 +688,110 @@ Authorization: Bearer <token>
 
 ---
 
+### 8. Patient Search
+
+**Purpose:** Search patients by name or MRN. Results are used to populate the patient selector in the Chat UI before starting a query.
+
+**Authentication:** Required
+
+```http
+GET /api/patients/search?q={search_term}&limit={limit}
+```
+
+**Query Parameters:**
+
+- `q` (required): Search string — matches against patient name and MRN. Must be non-empty.
+- `limit` (optional, default `20`, max `50`): Maximum number of results to return.
+
+**Request Headers:**
+
+```http
+Authorization: Bearer <token>
+```
+
+**Response (Success):**
+
+```json
+[
+  {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "mrn": "MRN-001234",
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "date_of_birth": "1980-04-15",
+    "age": 46,
+    "gender": "Female",
+    "phone": "555-867-5309",
+    "address_city": "Springfield",
+    "address_state": "IL"
+  }
+]
+```
+
+**Field Details:**
+
+- `gender`, `phone`, `address_city`, `address_state` — optional; may be `null`
+- Returns an empty array `[]` when no patients match — never 404
+
+**Status Codes:**
+
+- `200 OK` — Results returned (empty array if no matches)
+- `400 Bad Request` — `q` is missing or empty. Response: `{"error": "Search query is required"}`
+- `401 Unauthorized` — Missing, invalid, or expired token
+- `502 Bad Gateway` — MCP server (patient data service) unreachable or returned an error
+
+**Notes:**
+
+- Proxies to the MCP server's `search_patients` tool; the orchestrator does not query the patient database directly
+- `limit` is capped server-side at 50 regardless of the value sent by the client
+- No rate limit is applied to this endpoint
+
+**curl Example:**
+
+```bash
+curl "http://localhost:8080/api/patients/search?q=Doe&limit=10" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**TypeScript Example:**
+
+```typescript
+export interface PatientSearchResult {
+  id: string;
+  mrn: string;
+  first_name: string;
+  last_name: string;
+  date_of_birth: string;       // YYYY-MM-DD
+  age: number;
+  gender: string | null;
+  phone: string | null;
+  address_city: string | null;
+  address_state: string | null;
+}
+
+export async function searchPatients(
+  q: string,
+  token: string,
+  limit = 20,
+): Promise<PatientSearchResult[]> {
+  const url = new URL(`${API_BASE_URL}/api/patients/search`);
+  url.searchParams.set('q', q);
+  url.searchParams.set('limit', String(limit));
+
+  const response = await fetch(url.toString(), {
+    headers: { 'Authorization': `Bearer ${token}` },
+  });
+
+  if (!response.ok) {
+    const err: ErrorResponse = await response.json();
+    throw new Error(err.error);
+  }
+  return response.json();
+}
+```
+
+---
+
 ## Request/Response Flow
 
 ### Streaming Query Flow (Recommended)
@@ -794,10 +903,11 @@ export interface ConversationHistoryResponse {
 
 export interface ConversationSummary {
   conversation_id: string;
-  title: string | null;  // always present, may be null — render a fallback (e.g. first user message)
-  created_at: string;    // ISO 8601 with Z
-  updated_at: string;    // ISO 8601 with Z
+  title: string | null;               // null for conversations pre-dating title generation; render first_user_message as fallback
+  created_at: string;                 // ISO 8601 with Z
+  updated_at: string;                 // ISO 8601 with Z
   message_count: number;
+  first_user_message: string | null;  // content of the first user message; use as sidebar fallback when title is null
 }
 
 export interface ConversationListResponse {

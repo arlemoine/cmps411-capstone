@@ -301,6 +301,13 @@ function Chat({ theme, toggleTheme }: ChatProps) {
             case 'sources':
               finalSources = event.sources;
               break;
+            case 'title':
+              // Title is already persisted on the server; fetch mid-stream so the
+              // sidebar shows the new conversation + LLM title without waiting for done.
+              fetchConversations()
+                .then(resp => setConversations(resp.conversations))
+                .catch(() => {});
+              break;
             case 'done':
               setStatusMessage(null);
               if (!currentConvId) {

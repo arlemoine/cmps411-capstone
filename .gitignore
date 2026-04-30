@@ -33,6 +33,7 @@ Thumbs.db
 
 # Claude Code
 .claude/
+.playwright-mcp/
 
 # ==============================================================================
 # PYTHON - MCP Server, LLM Orchestrator
