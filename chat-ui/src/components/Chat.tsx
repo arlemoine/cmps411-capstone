@@ -245,150 +245,25 @@ function Chat({ theme, toggleTheme }: ChatProps) {
     return `Using ${tool.replace(/_/g, ' ')}...`;
   };
 
-  const handleSend = async () => {
-    if (message.trim() && !isLoading && !isStreaming) {
-      let userMessage = message;
-      if (selectedPatientMrn && selectedPatientName) {
-        userMessage = userMessage.replace(
-          selectedPatientName,
-          `${selectedPatientName} [${selectedPatientMrn}]`
-        );
-      }
-      const now = new Date().toISOString();
-      setMessages(prev => [...prev, { text: message, sender: 'user', timestamp: now }]);
-      setMessage('');
-      setSelectedPatientName(null);
-      setSelectedPatientMrn(null);
-      setIsLoading(true);
-      setIsStreaming(true);
-      setStatusMessage('Planning...');
-
-      const abortController = new AbortController();
-      abortRef.current = abortController;
-
-      let currentConvId = conversationId;
-      let fullText = '';
-      let finalSources: Source[] = [];
-      let toolCallCount = 0;
-      let toolDoneCount = 0;
-
-      try {
-        const stream = sendQueryStream(userMessage, currentConvId, 120000, abortController.signal);
-        for await (const event of stream) {
-          switch (event.type) {
-            case 'tool_start':
-              toolCallCount++;
-              setStatusMessage(toolToStatus(event.tool));
-              break;
-            case 'tool_done':
-              toolDoneCount++;
-              break;
-            case 'text_delta':
-              if (toolCallCount > 0 && toolDoneCount === toolCallCount) {
-                setStatusMessage(null);
-              }
-              fullText += event.text;
-              setMessages(prev => {
-                const next = [...prev];
-                const lastIdx = next.length - 1;
-                if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
-                  next[lastIdx] = { ...next[lastIdx], text: next[lastIdx].text + event.text };
-                } else {
-                  next.push({ text: event.text, sender: 'ai', timestamp: new Date().toISOString() });
-                }
-                return next;
-              });
-              break;
-            case 'sources':
-              finalSources = event.sources;
-              break;
-            case 'title':
-              // Title is already persisted on the server; fetch mid-stream so the
-              // sidebar shows the new conversation + LLM title without waiting for done.
-              fetchConversations()
-                .then(resp => setConversations(resp.conversations))
-                .catch(() => {});
-              break;
-            case 'done':
-              setStatusMessage(null);
-              if (!currentConvId) {
-                currentConvId = event.conversation_id;
-                setConversationId(event.conversation_id);
-                setSelectedConversationId(event.conversation_id);
-                localStorage.setItem('currentConversationId', event.conversation_id);
-              }
-              setMessages(prev => {
-                const next = [...prev];
-                const lastIdx = next.length - 1;
-                if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
-                  next[lastIdx] = { ...next[lastIdx], sources: finalSources };
-                }
-                return next;
-              });
-              break;
-            case 'error':
-              setStatusMessage(null);
-              setMessages(prev => [...prev, {
-                text: `Error: ${event.error}`,
-                sender: 'ai',
-              }]);
-              break;
-          }
-        }
-        await fetchConversationsHandler();
-      } catch (err) {
-        setStatusMessage(null);
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          // User cancelled the stream — do nothing
-        } else {
-          const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
-          setMessages(prev => [...prev, {
-            text: `Error: ${errorMessage}`,
-            sender: 'ai',
-          }]);
-          console.error(err);
-        }
-      } finally {
-        setIsLoading(false);
-        setIsStreaming(false);
-        abortRef.current = null;
-        setStatusMessage(null);
-      }
-    }
-  };
-
-  const handleRegenerate = async (messageIndex: number) => {
-    if (isLoading || isStreaming) return;
-
-    // Finds most recent user message
-    let userMessageText = '';
-    for (let i = messageIndex - 1; i >= 0; i--) {
-      if (messages[i].sender === 'user') {
-        userMessageText = messages[i].text;
-        break;
-      }
-    }
-
-    if (!userMessageText) return;
-
-    // Remove all messages after the user message we're re-thinking from
-    setMessages(prev => prev.slice(0, messageIndex));
-
-    // Resends query
+  const executeStreamQuery = async (
+    userMessage: string,
+    currentConvId: string | undefined,
+    initialStatus: string
+  ) => {
     setIsLoading(true);
     setIsStreaming(true);
-    setStatusMessage('Re-thinking...');
+    setStatusMessage(initialStatus);
 
     const abortController = new AbortController();
     abortRef.current = abortController;
 
-    let fullText = '';
     let finalSources: Source[] = [];
     let toolCallCount = 0;
     let toolDoneCount = 0;
+    let updatedConvId = currentConvId;
 
     try {
-      const stream = sendQueryStream(userMessageText, conversationId, 120000, abortController.signal);
+      const stream = sendQueryStream(userMessage, currentConvId, 120000, abortController.signal);
       for await (const event of stream) {
         switch (event.type) {
           case 'tool_start':
@@ -402,7 +277,6 @@ function Chat({ theme, toggleTheme }: ChatProps) {
             if (toolCallCount > 0 && toolDoneCount === toolCallCount) {
               setStatusMessage(null);
             }
-            fullText += event.text;
             setMessages(prev => {
               const next = [...prev];
               const lastIdx = next.length - 1;
@@ -424,6 +298,12 @@ function Chat({ theme, toggleTheme }: ChatProps) {
             break;
           case 'done':
             setStatusMessage(null);
+            if (!updatedConvId) {
+              updatedConvId = event.conversation_id;
+              setConversationId(event.conversation_id);
+              setSelectedConversationId(event.conversation_id);
+              localStorage.setItem('currentConversationId', event.conversation_id);
+            }
             setMessages(prev => {
               const next = [...prev];
               const lastIdx = next.length - 1;
@@ -461,6 +341,45 @@ function Chat({ theme, toggleTheme }: ChatProps) {
       abortRef.current = null;
       setStatusMessage(null);
     }
+  };
+
+  const handleSend = async () => {
+    if (message.trim() && !isLoading && !isStreaming) {
+      let userMessage = message;
+      if (selectedPatientMrn && selectedPatientName) {
+        userMessage = userMessage.replace(
+          selectedPatientName,
+          `${selectedPatientName} [${selectedPatientMrn}]`
+        );
+      }
+      const now = new Date().toISOString();
+      setMessages(prev => [...prev, { text: message, sender: 'user', timestamp: now }]);
+      setMessage('');
+      setSelectedPatientName(null);
+      setSelectedPatientMrn(null);
+
+      await executeStreamQuery(userMessage, conversationId, 'Planning...');
+    }
+  };
+
+  const handleRegenerate = async (messageIndex: number) => {
+    if (isLoading || isStreaming) return;
+
+    // Finds most recent user message
+    let userMessageText = '';
+    for (let i = messageIndex - 1; i >= 0; i--) {
+      if (messages[i].sender === 'user') {
+        userMessageText = messages[i].text;
+        break;
+      }
+    }
+
+    if (!userMessageText) return;
+
+    // Remove all messages after the user message we're re-thinking from
+    setMessages(prev => prev.slice(0, messageIndex));
+
+    await executeStreamQuery(userMessageText, conversationId, 'Re-thinking...');
   };
 
   const handleStop = () => {
@@ -619,7 +538,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
                                 }`}
                               />
                               <span>
-                                {msg.sources.length} {msg.sources.length > 1 ? 'Source' : 'Sources'}
+                                {msg.sources.length} {msg.sources.length === 1 ? 'Source' : 'Sources'}
                               </span>
                             </button>
 
