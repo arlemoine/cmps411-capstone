@@ -376,9 +376,6 @@ function Chat({ theme, toggleTheme }: ChatProps) {
 
     if (!userMessageText) return;
 
-    // Remove all messages after the user message we're re-thinking from
-    setMessages(prev => prev.slice(0, messageIndex));
-
     await executeStreamQuery(userMessageText, conversationId, 'Re-thinking...');
   };
 
