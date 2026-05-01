@@ -376,6 +376,9 @@ function Chat({ theme, toggleTheme }: ChatProps) {
 
     if (!userMessageText) return;
 
+    // Remove the old AI response before re-querying to prevent concatenation
+    setMessages(prev => prev.slice(0, messageIndex));
+
     await executeStreamQuery(userMessageText, conversationId, 'Re-thinking...');
   };
 
