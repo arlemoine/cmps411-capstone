@@ -19,7 +19,7 @@ import logoLight from '../assets/medai-light-logo.svg';
 import {
   Plus, LogOut, Copy,
   Send, Moon, Sun, Database, FileText, X,
-  Square, Trash2, CheckCircle2
+  Square, Trash2, CheckCircle2, ChevronDown, RotateCcw
 } from 'lucide-react';
 
 interface Message {
@@ -53,6 +53,7 @@ function Chat({ theme, toggleTheme }: ChatProps) {
   const [copyToast, setCopyToast] = useState(false);
   const [selectedSource, setSelectedSource] = useState<Source | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [expandedSources, setExpandedSources] = useState<Set<number>>(new Set());
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const navigate = useNavigate();
@@ -356,6 +357,112 @@ function Chat({ theme, toggleTheme }: ChatProps) {
     }
   };
 
+  const handleRegenerate = async (messageIndex: number) => {
+    if (isLoading || isStreaming) return;
+
+    // Finds most recent user message
+    let userMessageText = '';
+    for (let i = messageIndex - 1; i >= 0; i--) {
+      if (messages[i].sender === 'user') {
+        userMessageText = messages[i].text;
+        break;
+      }
+    }
+
+    if (!userMessageText) return;
+
+    // Remove all messages after the user message we're re-thinking from
+    setMessages(prev => prev.slice(0, messageIndex));
+
+    // Resends query
+    setIsLoading(true);
+    setIsStreaming(true);
+    setStatusMessage('Re-thinking...');
+
+    const abortController = new AbortController();
+    abortRef.current = abortController;
+
+    let fullText = '';
+    let finalSources: Source[] = [];
+    let toolCallCount = 0;
+    let toolDoneCount = 0;
+
+    try {
+      const stream = sendQueryStream(userMessageText, conversationId, 120000, abortController.signal);
+      for await (const event of stream) {
+        switch (event.type) {
+          case 'tool_start':
+            toolCallCount++;
+            setStatusMessage(toolToStatus(event.tool));
+            break;
+          case 'tool_done':
+            toolDoneCount++;
+            break;
+          case 'text_delta':
+            if (toolCallCount > 0 && toolDoneCount === toolCallCount) {
+              setStatusMessage(null);
+            }
+            fullText += event.text;
+            setMessages(prev => {
+              const next = [...prev];
+              const lastIdx = next.length - 1;
+              if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
+                next[lastIdx] = { ...next[lastIdx], text: next[lastIdx].text + event.text };
+              } else {
+                next.push({ text: event.text, sender: 'ai', timestamp: new Date().toISOString() });
+              }
+              return next;
+            });
+            break;
+          case 'sources':
+            finalSources = event.sources;
+            break;
+          case 'title':
+            fetchConversations()
+              .then(resp => setConversations(resp.conversations))
+              .catch(() => {});
+            break;
+          case 'done':
+            setStatusMessage(null);
+            setMessages(prev => {
+              const next = [...prev];
+              const lastIdx = next.length - 1;
+              if (lastIdx >= 0 && next[lastIdx].sender === 'ai') {
+                next[lastIdx] = { ...next[lastIdx], sources: finalSources };
+              }
+              return next;
+            });
+            break;
+          case 'error':
+            setStatusMessage(null);
+            setMessages(prev => [...prev, {
+              text: `Error: ${event.error}`,
+              sender: 'ai',
+            }]);
+            break;
+        }
+      }
+      await fetchConversationsHandler();
+    } catch (err) {
+      setStatusMessage(null);
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        // User cancelled
+      } else {
+        const errorMessage = err instanceof Error ? err.message : 'Failed to get response';
+        setMessages(prev => [...prev, {
+          text: `Error: ${errorMessage}`,
+          sender: 'ai',
+        }]);
+        console.error(err);
+      }
+    } finally {
+      setIsLoading(false);
+      setIsStreaming(false);
+      abortRef.current = null;
+      setStatusMessage(null);
+    }
+  };
+
   const handleStop = () => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -367,6 +474,18 @@ function Chat({ theme, toggleTheme }: ChatProps) {
   const activeConversationLabel = activeConversation
     ? generateConversationTitle(activeConversation)
     : undefined;
+
+  const toggleSources = (messageIndex: number) => {
+    setExpandedSources(prev => {
+      const next = new Set(prev);
+      if (next.has(messageIndex)) {
+        next.delete(messageIndex);
+      } else {
+        next.add(messageIndex);
+      }
+      return next;
+    });
+  };
 
   return (
     <div className="bg-white text-slate-900 dark:bg-navy-950 dark:text-slate-50 h-screen flex overflow-hidden transition-colors duration-200">
@@ -453,14 +572,6 @@ function Chat({ theme, toggleTheme }: ChatProps) {
               {activeConversationLabel ?? (messages.length > 0 ? 'Active Query' : 'New Query')}
             </h2>
           </div>
-          {(isLoading || isStreaming) && (
-            <button
-              onClick={handleStop}
-              className="flex items-center gap-1.5 text-xs font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 transition-colors bg-red-50 dark:bg-red-900/20 px-2.5 py-1.5 rounded-sm border border-red-200 dark:border-red-800/50"
-            >
-              <Square className="w-3 h-3 fill-current" /> Stop
-            </button>
-          )}
         </header>
 
         {/* Messages Area */}
@@ -496,28 +607,47 @@ function Chat({ theme, toggleTheme }: ChatProps) {
 
                         {/* Sources/Citations */}
                         {msg.sources && msg.sources.length > 0 && (
-                          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-navy-800 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
-                            {msg.sources.map((source, sourceIdx) => (
-                              <button
-                                key={sourceIdx}
-                                onClick={() => setSelectedSource(source)}
-                                className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-slate-50 hover:text-slate-700 dark:hover:bg-navy-950 dark:hover:text-slate-300 transition-colors"
-                              >
-                                <span className="mt-0.5 flex-shrink-0">
-                                  {source.type === 'mcp' ? <Database className="w-3 h-3" /> : <FileText className="w-3 h-3" />}
-                                </span>
-                                <span className="space-y-0.5 min-w-0">
-                                  <span className="block">
-                                    {source.citation}
-                                    {source.title && ` - ${source.title}`}
-                                  </span>
-                                  <span className="block text-[11px] text-slate-400 dark:text-slate-500">
-                                    {source.type === 'rag' ? 'View source excerpt' : 'View tool output'}
-                                  </span>
-                                </span>
-                              </button>
-                            ))}
-                          </div>
+                          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-navy-800">
+                            {/* Header with toggle button */}
+                            <button
+                              onClick={() => toggleSources(idx)}
+                              className="flex items-center gap-2 w-full text-left text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors mb-2"
+                            >
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${
+                                  expandedSources.has(idx) ? 'rotate-0' : '-rotate-90'
+                                }`}
+                              />
+                              <span>
+                                {msg.sources.length} {msg.sources.length > 1 ? 'Source' : 'Sources'}
+                              </span>
+                            </button>
+
+                            {expandedSources.has(idx) && (
+                              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
+                                {msg.sources.map((source, sourceIdx) => (
+                                  <button
+                                    key={sourceIdx}
+                                    onClick={() => setSelectedSource(source)}
+                                    className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-slate-50 hover:text-slate-700 dark:hover:bg-navy-950 dark:hover:text-slate-300 transition-colors"
+                                  >
+                                    <span className="mt-0.5 flex-shrink-0">
+                                      {source.type === 'mcp' ? <Database className="w-3 h-3" /> : <FileText className="w-3 h-3" />}
+                                    </span>
+                                    <span className="space-y-0.5 min-w-0">
+                                      <span className="block">
+                                        {source.citation}
+                                        {source.title && ` - ${source.title}`}
+                                      </span>
+                                      <span className="block text-[11px] text-slate-400 dark:text-slate-500">
+                                        {source.type === 'rag' ? 'View source excerpt' : 'View tool output'}
+                                      </span>
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>  
                         )}
 
                         {/* Action bar */}
@@ -530,6 +660,15 @@ function Chat({ theme, toggleTheme }: ChatProps) {
                             className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors bg-slate-50 dark:bg-navy-950 px-2.5 py-1.5 rounded-sm border border-slate-200 dark:border-navy-700 shadow-sm"
                           >
                             <Copy className="w-3.5 h-3.5" /> Copy Note
+                          </button>
+
+                          {/* Regenerate button */}
+                          <button
+                            onClick={() => handleRegenerate(idx)}
+                            disabled={isLoading || isStreaming}
+                            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors bg-slate-50 dark:bg-navy-950 px-2.5 py-1.5 rounded-sm border border-slate-200 dark:border-navy-700 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> Regenerate  
                           </button>
                         </div>
                       </div>
@@ -666,11 +805,19 @@ function Chat({ theme, toggleTheme }: ChatProps) {
                 disabled={isLoading || isStreaming}
               />
               <button
-                onClick={handleSend}
-                className="p-3 text-white bg-teal-600 hover:bg-teal-700 transition-colors flex-shrink-0 m-1 rounded-sm shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={isLoading || isStreaming || !message.trim()}
+                onClick={isLoading || isStreaming ? handleStop : handleSend}
+                className={`p-3 text-white bg-teal-600 hover:bg-teal-700 transition-colors flex-shrink-0 m-1 rounded-sm shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isLoading || isStreaming
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-teal-600 hover:bg-teal-700'
+                }`}
+                disabled={!isLoading && !isStreaming && !message.trim()}
               >
-                <Send className="w-4 h-4" />
+                {isLoading || isStreaming ? (
+                  <Square className="w-4 h-4 fill-current" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
               </button>
             </div>
 
