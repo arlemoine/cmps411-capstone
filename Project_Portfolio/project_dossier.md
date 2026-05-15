@@ -4,10 +4,8 @@
 **Project Name:** MedAI - Healthcare AI Query System  
 **Course:** CMPS 4110 - Capstone I  
 **Semester:** Spring 2026  
-**Team Number:** Team #8  
 **Client:** Document Storage Systems, Inc. (DSS Inc.)  
-**Team Leader:** Adriean Lemoine
-
+**Team:** Adriean Lemoine, Adam Rodi, Hunter Fernandez, Olisemeka Nmarkwe, Paul Stumpf 
 ---
 
 ## Executive Summary
@@ -134,7 +132,7 @@ The project was completed over 14 weeks (January 29 - May 8, 2026) by a five-per
 
 **Deliverables:**
 - Software Requirements Specification (SRS) document
-- Client sign-off on SRS
+- Client approval of SRS
 
 ---
 
@@ -575,9 +573,6 @@ This project serves as a proof-of-concept for DSS Inc. to evaluate AI integratio
 - **Containers:** Docker, Docker Compose
 - **Version Control:** Git
 - **Project Management:** Jira, Discord
-
-### D. Team Contact Information
-*(Omitted from this document for privacy. Available to instructor upon request.)*
 
 ---
 

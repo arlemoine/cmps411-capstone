@@ -93,3 +93,4 @@ infra/terraform/terraform.tfvars
 .aws/credentials
 *.pem
 *.key
+infra/docker/env.txt

@@ -1,9 +1,8 @@
 # Project Portfolio - MedAI
 ## CMPS 4110 Capstone I - Spring 2026
 
-**Team #8**  
 **Client:** Document Storage Systems, Inc. (DSS Inc.)  
-**Team Leader:** Adriean Lemoine
+**Team:** Adriean Lemoine, Adam Rodi, Hunter Fernandez, Olisemeka Nmarkwe, Paul Stumpf 
 
 ---
 
@@ -39,7 +38,7 @@ A detailed project retrospective including:
 ### 3. Software Requirements Specification (SRS)
 Located at: `../Class_Docs/srs.pdf`
 
-The SRS document was completed and signed by the client on February 5, 2026. It defines all functional and non-functional requirements for the system, including accessibility constraints, performance expectations, and security requirements.
+The SRS document was completed on February 5, 2026. It defines all functional and non-functional requirements for the system, including accessibility constraints, performance expectations, and security requirements.
 
 ---
 
@@ -79,7 +78,7 @@ MedAI is an AI-powered healthcare information system that bridges unstructured c
 | Date | Milestone |
 |------|-----------|
 | January 29, 2026 | Project kickoff |
-| February 5, 2026 | Requirements gathered, SRS signed |
+| February 5, 2026 | Requirements gathered, SRS completed |
 | February 12, 2026 | Design completed |
 | February 19 - March 26, 2026 | Sprints 1-6 (local development) |
 | March 12, 2026 | Midterm prototype presentation |
