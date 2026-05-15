@@ -41,9 +41,9 @@ variables:
     value: 'dbadmin'
   # DB_PASSWORD comes from prod-secrets variable group
 
-  # Production Domain
+  # Production Domain (using ALB DNS directly until custom domain is configured)
   - name: PROD_DOMAIN
-    value: 'medai-prod.selucapstone.com'
+    value: 'healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com'
 
 stages:
 - stage: TerraformApply
@@ -90,6 +90,18 @@ stages:
         AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
         AWS_DEFAULT_REGION: $(AWS_REGION)
 
+    - script: |
+        echo "##[group]Initialize Production Database Schema"
+        pip3 install asyncpg
+        export DB_PASSWORD=$(DB_PASSWORD)
+        export DB_HOST=$(shell terraform output -raw rds_endpoint | cut -d: -f1)
+        python3 ../scripts/init-prod-db.py
+        echo "##[endgroup]"
+      workingDirectory: $(TF_WORKING_DIR)
+      displayName: 'Initialize user_data Database Schema'
+      env:
+        DB_PASSWORD: $(DB_PASSWORD)
+
 - stage: BuildAndDeployApplications
   displayName: 'Build and Deploy Production Containers'
   jobs:
@@ -110,6 +122,9 @@ stages:
         echo "##[group]Build Chat UI Image (Production)"
         docker build -f chat-ui/Dockerfile.prod \
           --build-arg VITE_API_BASE_URL=https://$(PROD_DOMAIN) \
+          --build-arg VITE_COGNITO_REGION=us-east-1 \
+          --build-arg VITE_COGNITO_USER_POOL_ID=us-east-1_XBinEf5oU \
+          --build-arg VITE_COGNITO_CLIENT_ID=7g0gh4hagq65jmsd4pc3ka7bu6 \
           -t $(ECR_CHAT_UI):$(Build.BuildId) \
           -t $(ECR_CHAT_UI):latest \
           chat-ui/

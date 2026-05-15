@@ -185,6 +185,14 @@ async def lifespan(app: FastAPI):
     a non-zero code and the deployment fails visibly rather than silently
     running without authentication.
     """
+    # Initialize database schema if needed (one-time setup)
+    from init_db_if_needed import init_db_if_needed
+    try:
+        await init_db_if_needed()
+    except Exception as e:
+        logger.warning(f"Could not auto-initialize database: {e}")
+        logger.warning("Database schema may need manual initialization")
+
     cognito_region = os.getenv("COGNITO_REGION", "")
     cognito_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
     cognito_client_id = os.getenv("COGNITO_CLIENT_ID", "")

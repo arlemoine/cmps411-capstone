@@ -1,8 +1,11 @@
 # ---------------------------------
 # AWS Cognito User Pool & Client
 # ---------------------------------
+# DEV creates these resources, PROD references existing ones
 
+# For DEV: Create new user pool
 resource "aws_cognito_user_pool" "dev_user_pool" {
+  count = var.environment == "dev" ? 1 : 0
   name = "capstone-user-pool"
 
   # User identification settings
@@ -37,14 +40,35 @@ resource "aws_cognito_user_pool" "dev_user_pool" {
   }
 }
 
+# For PROD: Reference existing user pool
+data "aws_cognito_user_pool" "existing" {
+  count        = var.environment == "prod" ? 1 : 0
+  user_pool_id = "us-east-1_XBinEf5oU"
+}
+
+# For PROD: Reference existing client
+data "aws_cognito_user_pool_client" "existing" {
+  count        = var.environment == "prod" ? 1 : 0
+  client_id    = "7g0gh4hagq65jmsd4pc3ka7bu6"
+  user_pool_id = "us-east-1_XBinEf5oU"
+}
+
+# Local values to use the correct resources based on environment
+locals {
+  user_pool_id = var.environment == "dev" ? aws_cognito_user_pool.dev_user_pool[0].id : data.aws_cognito_user_pool.existing[0].id
+  client_id    = var.environment == "dev" ? aws_cognito_user_pool_client.dev_chat_ui_client[0].id : data.aws_cognito_user_pool_client.existing[0].id
+}
+
 resource "aws_cognito_user_pool_domain" "main" {
+  count        = var.environment == "dev" ? 1 : 0
   domain       = "us-east-1xbinef5ou"
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  user_pool_id = local.user_pool_id
 }
 
 resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
+  count        = var.environment == "dev" ? 1 : 0
   name         = "dev-chat-ui-client"
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  user_pool_id = local.user_pool_id
 
   # Match precisely to existing resource to avoid replacement
   generate_secret = false
@@ -67,13 +91,15 @@ resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
   callback_urls = [
     "http://localhost:3000",
     "https://medai.selucapstone.com",
-    "https://medai-prod.selucapstone.com"
+    "https://medai-prod.selucapstone.com",
+    "https://healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com"
   ]
 
   logout_urls = [
     "http://localhost:3000",
     "https://medai.selucapstone.com",
-    "https://medai-prod.selucapstone.com"
+    "https://medai-prod.selucapstone.com",
+    "https://healthcare-ai-prod-alb-852845487.us-east-1.elb.amazonaws.com"
   ]
 
   # Validity settings
@@ -89,27 +115,30 @@ resource "aws_cognito_user_pool_client" "dev_chat_ui_client" {
 }
 
 # ---------------------------------
-# User Groups
+# User Groups (DEV only - already exist in shared pool)
 # ---------------------------------
 
 resource "aws_cognito_user_group" "admins" {
+  count        = var.environment == "dev" ? 1 : 0
   name         = "admins"
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  user_pool_id = local.user_pool_id
   description  = "System administrators"
 }
 
 resource "aws_cognito_user_group" "users" {
+  count        = var.environment == "dev" ? 1 : 0
   name         = "users"
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  user_pool_id = local.user_pool_id
   description  = "Regular users"
 }
 
 # ---------------------------------
-# Test Users
+# Test Users (DEV only - already exist in shared pool)
 # ---------------------------------
 
 resource "aws_cognito_user" "sysadmin" {
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  count        = var.environment == "dev" ? 1 : 0
+  user_pool_id = local.user_pool_id
   username     = "sysadmin"
 
   attributes = {
@@ -119,7 +148,8 @@ resource "aws_cognito_user" "sysadmin" {
 }
 
 resource "aws_cognito_user" "testuser" {
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
+  count        = var.environment == "dev" ? 1 : 0
+  user_pool_id = local.user_pool_id
   username     = "testuser"
 
   attributes = {
@@ -128,15 +158,17 @@ resource "aws_cognito_user" "testuser" {
   }
 }
 
-# Assign users to groups
+# Assign users to groups (DEV only)
 resource "aws_cognito_user_in_group" "sysadmin_to_admins" {
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
-  group_name   = aws_cognito_user_group.admins.name
-  username     = aws_cognito_user.sysadmin.username
+  count        = var.environment == "dev" ? 1 : 0
+  user_pool_id = local.user_pool_id
+  group_name   = aws_cognito_user_group.admins[0].name
+  username     = aws_cognito_user.sysadmin[0].username
 }
 
 resource "aws_cognito_user_in_group" "testuser_to_users" {
-  user_pool_id = aws_cognito_user_pool.dev_user_pool.id
-  group_name   = aws_cognito_user_group.users.name
-  username     = aws_cognito_user.testuser.username
+  count        = var.environment == "dev" ? 1 : 0
+  user_pool_id = local.user_pool_id
+  group_name   = aws_cognito_user_group.users[0].name
+  username     = aws_cognito_user.testuser[0].username
 }
